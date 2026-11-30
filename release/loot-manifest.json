@@ -1,10 +1,10 @@
 {
  "files": {
-  "Gargoyle_Loot/Data/Loot.lua": "a17da1c29d5ef4781ef1f64a33c0572dd540b7ad4e081caff83182189692b5e9",
-  "Gargoyle_Loot/Gargoyle_Loot.toc": "ab0898a09dd890886af9deb5819be3fd8cd4248596ce72fad2d6816737e83dc2",
+  "Gargoyle_Loot/Data/Loot.lua": "626e62ca8c9dfde93c683fc66ae5b3469635d6fb3de553cb14b04e7aa4c380e1",
+  "Gargoyle_Loot/Gargoyle_Loot.toc": "6664605bec6da803a9b678050e916601532dd8f0ba99d307e27e791020f4b07f",
   "Gargoyle_Loot/Loot.lua": "48d7ba38b0e410d4c66b07760a88e64a5b8bda3168431772d2abf1ad3dfeaa6d",
   "Gargoyle_Loot/Media/Badge.tga": "f1a44957f0e634c055739af3eabbe2c261fc4a6bf479727fe07c6e9120d9b224"
  },
- "tag": "v1.9.5-addon1.0.6-tips1.0.7-col1.1.0-dun1.3.2-loot1.1.3-fish1.0.0",
- "version": "1.1.3"
+ "tag": "v1.9.5-addon1.0.6-tips1.0.8-col1.1.0-dun1.3.3-loot1.1.4-fish1.0.0",
+ "version": "1.1.4"
 }

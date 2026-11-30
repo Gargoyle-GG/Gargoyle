@@ -1,18 +1,18 @@
 {
  "files": {
-  "Gargoyle_Tooltips/Data/Druid.lua": "5e641039ca9e733d0de825291db54651208419bd85e122d53bfc1daa01068287",
-  "Gargoyle_Tooltips/Data/Hunter.lua": "01e9885fd47151a760ce7cfa8e9986705e94a382167ed41fcb6c8ef89b7a38f7",
-  "Gargoyle_Tooltips/Data/Mage.lua": "f7972dc2f012f60359811863bc8e988851c6c7f3d7776d273016e2e35f8f6b75",
-  "Gargoyle_Tooltips/Data/Paladin.lua": "fb7c56909e6257f875c2d82b2703a3b3f187064fa8ce76b044cc9aec48a816cf",
-  "Gargoyle_Tooltips/Data/Priest.lua": "8a97795a1d3a9b7669d2400b55a64135163b11dda9042b0e627b7066300e03f5",
-  "Gargoyle_Tooltips/Data/Rogue.lua": "c11fe4aea2e4d1cb3c70dca5ed1900cffcd3924ddc2976690b84610669e61fc8",
-  "Gargoyle_Tooltips/Data/Shaman.lua": "3ffdb60ed4e4bc745f550a18def06a6a8016657bef6214ee7050fd2126a49fd0",
-  "Gargoyle_Tooltips/Data/Warlock.lua": "b909a06dba853b31b6404f437599d16982a329f1d198d8812db59d479c3a333a",
-  "Gargoyle_Tooltips/Data/Warrior.lua": "ecee07db7d23e3b9f1184ea8614f927b97660a4737e4ae4884a25deeed1a8e6c",
-  "Gargoyle_Tooltips/Gargoyle_Tooltips.toc": "cf3a841ab9760c7c32b2b6e4237a660324ce0c85e61139ddf60cc3978f5ff58f",
+  "Gargoyle_Tooltips/Data/Druid.lua": "2780d8304766dbe729ea32e08e7339d04ac9869d6f90c485ab0f32c6da67ce4c",
+  "Gargoyle_Tooltips/Data/Hunter.lua": "0f394780d89b287d22fa3d76562b1a44ddf887a1964091decd27792d79b84f07",
+  "Gargoyle_Tooltips/Data/Mage.lua": "52f535f7b2c937438bb20de3f353813fa4c970baa5b03cb8527ef7a5dc8eddd1",
+  "Gargoyle_Tooltips/Data/Paladin.lua": "e90491d346d1b13240baa0a25b61bd3945ef515620d0c1cef9bef0853bc362b6",
+  "Gargoyle_Tooltips/Data/Priest.lua": "35e71c6f43a0635717c713dcbf7f6abb65d498644670dde13b7397dd3e3c4bfb",
+  "Gargoyle_Tooltips/Data/Rogue.lua": "a209e46df2c8e427cf52dc85988ae38ba38c5a841423b7dd2c5d0e0482c78028",
+  "Gargoyle_Tooltips/Data/Shaman.lua": "aef2c942ac9f2611a7d37cbc444f2b1cdd99b2abdb41aec3cbdf982da4402884",
+  "Gargoyle_Tooltips/Data/Warlock.lua": "2b795cd8192baa615ed3f666d71d57b0b9697621d8ca09cc597ce8ba147b14d4",
+  "Gargoyle_Tooltips/Data/Warrior.lua": "0e2216eae8c139d6741b99e555359ba80725409bc343a8a0a2d290a66da90775",
+  "Gargoyle_Tooltips/Gargoyle_Tooltips.toc": "2c92121f5f2611a609f979c2afa627b23d58e3c9aa544fffa3b81929bfb44ecf",
   "Gargoyle_Tooltips/Media/Badge.tga": "f1a44957f0e634c055739af3eabbe2c261fc4a6bf479727fe07c6e9120d9b224",
   "Gargoyle_Tooltips/Tooltips.lua": "6c248970bea456d10e2a587b0514041a22866663b093461c9bcfa78a2df16f3a"
  },
- "tag": "v1.9.5-addon1.0.6-tips1.0.7-col1.1.0-dun1.3.2-loot1.1.3-fish1.0.0",
- "version": "1.0.7"
+ "tag": "v1.9.5-addon1.0.6-tips1.0.8-col1.1.0-dun1.3.3-loot1.1.4-fish1.0.0",
+ "version": "1.0.8"
 }
