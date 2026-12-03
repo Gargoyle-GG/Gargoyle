@@ -167,3 +167,162 @@ function ns.Debug()
   GargoyleDB.debug = report
   ns.say("checked. /reload (or log out) to save the answers.")
 end
+
+-- ---- /gargoyle pet: measuring your demon (or pet) ----
+
+-- How much of your stats a Warlock's demon gets isn't published, and the game works it out on
+-- its own servers, so it's measured: /gargoyle pet starts a session (a name for it can follow:
+-- /gargoyle pet no gear), /gargoyle pet again ends it. Each session keeps your stats and your
+-- pet's as the game shows them at the start and the end (out of combat: the game hides stats
+-- in a fight), and every hit your pet lands from the combat log, each ability on its own,
+-- plus your own Demonic Brand hits. Two sessions on a target dummy, one with your spell damage
+-- gear on and one without, show how the pet's damage follows yours. Read-only, like the rest
+-- of this file. Saved in GargoyleDB.petlog on /reload or logout.
+local KEEP_SESSIONS = 12
+local KEEP_AMOUNTS = 400 -- (hits kept one by one, an ability: enough for its range)
+local SCHOOLS = { "Physical", "Holy", "Fire", "Nature", "Frost", "Shadow", "Arcane" }
+
+local session
+
+local function snapshot()
+  local snap = { at = time(), combat = (InCombatLockdown and InCombatLockdown()) and true or false }
+  local you = {}
+  for i = 2, 7 do you[SCHOOLS[i] .. "SpellDamage"] = try(GetSpellBonusDamage, i)[1] end
+  you.spellCrit = try(GetSpellCritChance, 6)[1]
+  you.spellHit = try(GetSpellHitModifier)[1]
+  you.attackPower = try(UnitAttackPower, "player")
+  you.stats = {}
+  for i = 1, 5 do you.stats[i] = try(UnitStat, "player", i) end
+  you.level = try(UnitLevel, "player")[1]
+  snap.you = you
+  if try(UnitExists, "pet")[1] ~= true then
+    snap.pet = "<none>"
+    return snap
+  end
+  local pet = {
+    name = try(UnitName, "pet")[1],
+    family = try(UnitCreatureFamily, "pet")[1],
+    level = try(UnitLevel, "pet")[1],
+    attackPower = try(UnitAttackPower, "pet"),
+    damage = try(UnitDamage, "pet"),
+    attackSpeed = try(UnitAttackSpeed, "pet"),
+    armor = try(UnitArmor, "pet"),
+    health = try(UnitHealthMax, "pet")[1],
+    mana = try(UnitPowerMax, "pet", 0)[1],
+    spellDamage = {},
+    resistances = {},
+    stats = {},
+  }
+  for i = 1, 5 do pet.stats[i] = try(UnitStat, "pet", i) end
+  for i = 2, 7 do pet.resistances[SCHOOLS[i]] = try(UnitResistance, "pet", i - 1) end
+  -- Pets' spell damage has no one well-known function: every one the game might have is asked.
+  for _, name in ipairs({ "GetPetSpellBonusDamage", "GetPetSpellDamage", "ComputePetBonus" }) do
+    pet.spellDamage[name] = try(_G[name])
+  end
+  pet.found = find({ "petspell", "petbonus", "petstat", "petscaling" })
+  snap.pet = pet
+  return snap
+end
+
+local function entryFor(name)
+  local e = session.abilities[name]
+  if not e then
+    e = { hits = 0, crits = 0, glancing = 0, total = 0, amounts = {}, missed = {} }
+    session.abilities[name] = e
+  end
+  return e
+end
+
+local function landed(name, amount, critical, glancing)
+  local e = entryFor(name)
+  e.hits = e.hits + 1
+  e.total = e.total + amount
+  if critical then e.crits = e.crits + 1 end
+  if glancing then e.glancing = e.glancing + 1 end
+  if not critical and not glancing then
+    e.min = math.min(e.min or amount, amount)
+    e.max = math.max(e.max or amount, amount)
+    if #e.amounts < KEEP_AMOUNTS then e.amounts[#e.amounts + 1] = amount end
+  end
+end
+
+local function missed(name, kind)
+  local e = entryFor(name)
+  e.missed[kind] = (e.missed[kind] or 0) + 1
+end
+
+-- One combat log line: only your pet's hits, and your own Demonic Brand.
+local function onCombatLog(...)
+  local _, event, _, source, _, _, _, _, destName = ...
+  if not session or type(event) ~= "string" then return end
+  local pet = UnitGUID and UnitGUID("pet")
+  local fromPet = pet ~= nil and source == pet
+  if not fromPet and source ~= (UnitGUID and UnitGUID("player")) then return end
+  if fromPet and not session.target and type(destName) == "string" then session.target = destName end
+  if event == "SWING_DAMAGE" then
+    if not fromPet then return end
+    local amount, _, _, _, _, _, critical, glancing = select(12, ...)
+    if type(amount) == "number" then landed("Melee", amount, critical, glancing) end
+  elseif event == "SWING_MISSED" then
+    if fromPet then missed("Melee", tostring((select(12, ...)))) end
+  elseif event == "SPELL_DAMAGE" or event == "SPELL_PERIODIC_DAMAGE" or event == "RANGE_DAMAGE" then
+    local _, name = select(12, ...)
+    local amount, _, _, _, _, _, critical, glancing = select(15, ...)
+    if type(name) ~= "string" or type(amount) ~= "number" then return end
+    if not fromPet and not name:find("Brand", 1, true) then return end
+    landed((fromPet and "" or "You: ") .. name .. (event == "SPELL_PERIODIC_DAMAGE" and " (tick)" or ""), amount, critical, glancing)
+  elseif event == "SPELL_MISSED" or event == "RANGE_MISSED" then
+    local _, name, _, kind = select(12, ...)
+    if fromPet and type(name) == "string" then missed(name, tostring(kind)) end
+  end
+end
+
+local log = CreateFrame("Frame")
+log:SetScript("OnEvent", function()
+  if not CombatLogGetCurrentEventInfo then return end
+  local ok, err = pcall(function() onCombatLog(CombatLogGetCurrentEventInfo()) end)
+  if not ok and session then session.error = tostring(err) end
+end)
+
+local function summary(s)
+  local names = {}
+  for name in pairs(s.abilities) do names[#names + 1] = name end
+  table.sort(names)
+  local parts = {}
+  for _, name in ipairs(names) do
+    local e = s.abilities[name]
+    local sum = 0
+    for _, a in ipairs(e.amounts) do sum = sum + a end
+    parts[#parts + 1] = string.format("%s %d hits%s", name, e.hits,
+      #e.amounts > 0 and string.format(" (about %d a normal hit)", math.floor(sum / #e.amounts + 0.5)) or "")
+  end
+  return #parts > 0 and table.concat(parts, ", ") or "no hits from your pet"
+end
+
+function ns.PetLog(label)
+  if type(GargoyleDB.petlog) ~= "table" then GargoyleDB.petlog = {} end
+  local logs = GargoyleDB.petlog
+  if session then
+    pcall(log.UnregisterEvent, log, "COMBAT_LOG_EVENT_UNFILTERED")
+    session.ended = snapshot()
+    local s = session
+    session = nil
+    ns.say(string.format("pet session \"%s\" ended: %s. /reload to save it.", s.label, summary(s)))
+    if s.ended.combat then ns.say("(it ended in combat, so the end stats may be hidden: the start stats count.)") end
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    ns.say("start it out of combat: the game hides stats in a fight.")
+    return
+  end
+  label = (label and label ~= "") and label or ("session " .. (#logs + 1))
+  session = { label = label, started = snapshot(), abilities = {} }
+  logs[#logs + 1] = session
+  while #logs > KEEP_SESSIONS do table.remove(logs, 1) end
+  pcall(log.RegisterEvent, log, "COMBAT_LOG_EVENT_UNFILTERED")
+  if session.started.pet == "<none>" then
+    ns.say("no pet out: summon one first, then start again (/gargoyle pet ends this one).")
+  else
+    ns.say(string.format("pet session \"%s\" started. Let your pet fight a target dummy for a few minutes, then /gargoyle pet again.", label))
+  end
+end

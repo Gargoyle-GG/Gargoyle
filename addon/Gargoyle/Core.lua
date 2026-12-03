@@ -598,13 +598,16 @@ SlashCmdList.GARGOYLE = function(message)
     ns.OpenOptions()
   elseif command == "debug" then
     ns.Debug()
+  elseif command == "pet" or command:sub(1, 4) == "pet " then
+    ns.PetLog(strtrim(strtrim(message or ""):sub(4)))
   elseif command == "minimap" then
     ns.ShowMinimapButton(GargoyleDB.minimap.hide == true)
   elseif command == "camera" or command:sub(1, 7) == "camera " then
     ns.Camera.Command(command:match("^camera%s*(.*)$"))
   elseif command == "help" then
     ns.say("/gargoyle opens the window. /gargoyle options turns features on or off. /gargoyle minimap shows or hides the minimap button. "
-      .. "/gargoyle camera moves the camera sideways or up (side, up, reset).")
+      .. "/gargoyle camera moves the camera sideways or up (side, up, reset). "
+      .. "/gargoyle pet measures your pet's damage (start, then again to stop).")
   else
     ns.ToggleWindow()
   end

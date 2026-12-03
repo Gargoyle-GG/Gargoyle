@@ -3353,3 +3353,70 @@ def test_camera_sliders_in_the_options_page():
     assert plain.ns.cameraSliders.side is None and plain.ns.cameraSliders.up is None
     assert any("Commands: /gargoyle camera side <number>" in w.text for w in plain.fake.widgets.values()
                if w.kind == "FontString")
+
+
+PET_GAME = """
+local unitName, unitGUID, unitLevel = UnitName, UnitGUID, UnitLevel
+UnitName = function(unit) if unit == "pet" then return "Shahra", nil end; return unitName(unit) end
+UnitGUID = function(unit) if unit == "pet" then return "Creature-0-1-1-1-1863-0001" end; return unitGUID(unit) end
+UnitExists = function(unit) return unit == "player" or unit == "pet" end
+UnitLevel = function(unit) if unit == "pet" then return 60 end; return unitLevel(unit) end
+UnitCreatureFamily = function(unit) if unit == "pet" then return "Succubus" end end
+UnitAttackPower = function(unit) if unit == "pet" then return 320, 40, 0 end; return fake.stats.ap, 0, 0 end
+UnitAttackSpeed = function(unit) return 2.0, nil end
+fake.cl = {}
+CombatLogGetCurrentEventInfo = function() return unpack(fake.cl) end
+function fake.log(...) fake.cl = { ... }; fake.fire("COMBAT_LOG_EVENT_UNFILTERED") end
+"""
+PET = "Creature-0-1-1-1-1863-0001"
+ME = "Player-1-00ABCDEF"
+
+
+def test_pet_sessions_keep_stats_and_each_abilitys_hits():
+    game = Game(sync_lua(API, {}), before=PET_GAME)
+    game.slash("pet no gear")
+    assert 'pet session "no gear" started' in game.printed()
+    log = game.lua.eval("fake.log")
+    swing = lambda amount, crit=False, glance=False: log(  # noqa: E731
+        0, "SWING_DAMAGE", False, PET, "Shahra", 0, 0, "Dummy-1", "Training Dummy", 0, 0,
+        amount, -1, 1, 0, 0, 0, crit, glance, False, False)
+    spell = lambda source, name, amount, crit=False: log(  # noqa: E731
+        0, "SPELL_DAMAGE", False, source, "x", 0, 0, "Dummy-1", "Training Dummy", 0, 0,
+        7814, name, 32, amount, -1, 32, 0, 0, 0, crit, False, False, False)
+    swing(100)
+    swing(120)
+    swing(240, crit=True)
+    swing(70, glance=True)
+    log(0, "SWING_MISSED", False, PET, "Shahra", 0, 0, "Dummy-1", "Training Dummy", 0, 0, "DODGE", False, 0)
+    spell(PET, "Lash of Pain", 150)
+    spell(ME, "Shadow Bolt", 900)  # (yours: not kept)
+    spell(ME, "Demonic Brand", 80)  # (yours, but Brand: kept)
+    spell("Creature-0-9", "Firebolt", 50)  # (someone else's)
+    game.slash("pet")
+    assert 'ended: Demonic Brand' not in game.printed()
+    assert "Melee 4 hits (about 110 a normal hit)" in game.printed()
+    s = game.db.petlog[1]
+    assert s.label == "no gear" and s.target == "Training Dummy"
+    melee = s.abilities["Melee"]
+    assert (melee.hits, melee.crits, melee.glancing, melee.min, melee.max, melee.total) == (4, 1, 1, 100, 120, 530)
+    assert melee.missed["DODGE"] == 1
+    assert s.abilities["Lash of Pain"].hits == 1 and s.abilities["You: Demonic Brand"].total == 80
+    assert s.abilities["Shadow Bolt"] is None and s.abilities["Firebolt"] is None
+    pet = s.started.pet
+    assert pet.name == "Shahra" and pet.family == "Succubus" and pet.attackPower[1] == 320
+    assert s.started.you.ShadowSpellDamage is not None and s.ended.pet.name == "Shahra"
+    # Hits after the session aren't counted; a second session is kept apart.
+    swing(100)
+    assert game.db.petlog[1].abilities["Melee"].hits == 4
+    game.slash("pet")
+    assert game.db.petlog[2].label == "session 2"
+
+
+def test_pet_sessions_start_out_of_combat_and_without_a_pet_say_so():
+    game = Game(sync_lua(API, {}))
+    game.fake.combat = True
+    game.slash("pet")
+    assert "start it out of combat" in game.printed() and game.db.petlog[1] is None
+    game.fake.combat = False
+    game.slash("pet")
+    assert "no pet out" in game.printed() and game.db.petlog[1].started.pet == "<none>"

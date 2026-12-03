@@ -9,10 +9,10 @@
   "Gargoyle_Tooltips/Data/Shaman.lua": "aef2c942ac9f2611a7d37cbc444f2b1cdd99b2abdb41aec3cbdf982da4402884",
   "Gargoyle_Tooltips/Data/Warlock.lua": "2b795cd8192baa615ed3f666d71d57b0b9697621d8ca09cc597ce8ba147b14d4",
   "Gargoyle_Tooltips/Data/Warrior.lua": "0e2216eae8c139d6741b99e555359ba80725409bc343a8a0a2d290a66da90775",
-  "Gargoyle_Tooltips/Gargoyle_Tooltips.toc": "2c92121f5f2611a609f979c2afa627b23d58e3c9aa544fffa3b81929bfb44ecf",
+  "Gargoyle_Tooltips/Gargoyle_Tooltips.toc": "bbc53f2bc71fcd99e23d8f8e18394db611eec3f8428973a77ab192823b2d2163",
   "Gargoyle_Tooltips/Media/Badge.tga": "f1a44957f0e634c055739af3eabbe2c261fc4a6bf479727fe07c6e9120d9b224",
   "Gargoyle_Tooltips/Tooltips.lua": "6c248970bea456d10e2a587b0514041a22866663b093461c9bcfa78a2df16f3a"
  },
- "tag": "v1.9.5-addon1.0.6-tips1.0.8-col1.1.0-dun1.3.3-loot1.1.4-fish1.0.0",
- "version": "1.0.8"
+ "tag": "v1.9.5-addon1.0.6-tips1.0.9-col1.1.0-dun1.3.4-loot1.1.5-fish1.0.0",
+ "version": "1.0.9"
 }

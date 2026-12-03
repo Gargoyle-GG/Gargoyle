@@ -1,8 +1,8 @@
 {
  "files": {
   "Gargoyle/Camera.lua": "2e6d1dd931e1bd22f9239cf9201704da83fe2230aee426060dd810fa17970dd8",
-  "Gargoyle/Core.lua": "8a6c55e83bdc2e8deaf8f693434a4e8958b7cdd901cda6af70280d665ea84191",
-  "Gargoyle/Debug.lua": "2381692f73b045d99035ec3ad5470ff18af973575e91efa0be0fb8a7a3286802",
+  "Gargoyle/Core.lua": "9739655661e916c9ef3320a6667d000dd090aaf90ee14ad83a9c265a8a9084bd",
+  "Gargoyle/Debug.lua": "e66319dfdd1bccbd5bfc3aa33f46574ebd30af2c555e33aff9e348ead48bd3b1",
   "Gargoyle/Gargoyle.toc": "dc54eb8d3d2cb7d740cc6969b3557ce0759b4a69f6fb4f18cd2aed279370b0da",
   "Gargoyle/Media/Badge.tga": "f1a44957f0e634c055739af3eabbe2c261fc4a6bf479727fe07c6e9120d9b224",
   "Gargoyle/Media/Portrait.tga": "6b52200f15c92fdffe1c1afc62e67c983ea586baacaa126bc7db92455097edd8",
@@ -16,6 +16,6 @@
   "Gargoyle/Upgrades.lua": "33df1f9e5644718b4054201429a4a15367a4bf5f0f037cdf649eef7549410495",
   "Gargoyle/Window.lua": "439afe44653380a70181ba8c1adaf6f81d6172f1dbc8d972181aec640c5deee5"
  },
- "tag": "v1.9.5-addon1.0.6-tips1.0.8-col1.1.0-dun1.3.3-loot1.1.4-fish1.0.0",
+ "tag": "v1.9.5-addon1.0.6-tips1.0.9-col1.1.0-dun1.3.4-loot1.1.5-fish1.0.0",
  "version": "1.0.6"
 }
