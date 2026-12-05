@@ -1,18 +1,18 @@
 {
  "files": {
-  "Gargoyle_Tooltips/Data/Druid.lua": "2780d8304766dbe729ea32e08e7339d04ac9869d6f90c485ab0f32c6da67ce4c",
-  "Gargoyle_Tooltips/Data/Hunter.lua": "0f394780d89b287d22fa3d76562b1a44ddf887a1964091decd27792d79b84f07",
+  "Gargoyle_Tooltips/Data/Druid.lua": "da51d21b5b9f3db1235f312e40c37462d7b6ca39376d3f58162a30d19732ceaa",
+  "Gargoyle_Tooltips/Data/Hunter.lua": "1f802dca2ee137f5659e4ab15b22bcd8c49e09944dd5d5d81190d0ceec7b5f65",
   "Gargoyle_Tooltips/Data/Mage.lua": "52f535f7b2c937438bb20de3f353813fa4c970baa5b03cb8527ef7a5dc8eddd1",
-  "Gargoyle_Tooltips/Data/Paladin.lua": "e90491d346d1b13240baa0a25b61bd3945ef515620d0c1cef9bef0853bc362b6",
-  "Gargoyle_Tooltips/Data/Priest.lua": "35e71c6f43a0635717c713dcbf7f6abb65d498644670dde13b7397dd3e3c4bfb",
-  "Gargoyle_Tooltips/Data/Rogue.lua": "a209e46df2c8e427cf52dc85988ae38ba38c5a841423b7dd2c5d0e0482c78028",
+  "Gargoyle_Tooltips/Data/Paladin.lua": "ddd4548600d655f01692b8af20f3e82aa1aab066eee6c66e278c980914a133ef",
+  "Gargoyle_Tooltips/Data/Priest.lua": "dbc6b9308fb36874e0668967ffb8670ee113094e95238694cd1e3fdf272d4412",
+  "Gargoyle_Tooltips/Data/Rogue.lua": "fd92a5165444729cedc9c6effaf1adb2b8b573b19438c60453a95a70f41f6596",
   "Gargoyle_Tooltips/Data/Shaman.lua": "aef2c942ac9f2611a7d37cbc444f2b1cdd99b2abdb41aec3cbdf982da4402884",
   "Gargoyle_Tooltips/Data/Warlock.lua": "2b795cd8192baa615ed3f666d71d57b0b9697621d8ca09cc597ce8ba147b14d4",
   "Gargoyle_Tooltips/Data/Warrior.lua": "0e2216eae8c139d6741b99e555359ba80725409bc343a8a0a2d290a66da90775",
-  "Gargoyle_Tooltips/Gargoyle_Tooltips.toc": "bbc53f2bc71fcd99e23d8f8e18394db611eec3f8428973a77ab192823b2d2163",
+  "Gargoyle_Tooltips/Gargoyle_Tooltips.toc": "755ea6630ef10659606149beec15e25b3961d3971c40bd22a50ff28447193059",
   "Gargoyle_Tooltips/Media/Badge.tga": "f1a44957f0e634c055739af3eabbe2c261fc4a6bf479727fe07c6e9120d9b224",
   "Gargoyle_Tooltips/Tooltips.lua": "6c248970bea456d10e2a587b0514041a22866663b093461c9bcfa78a2df16f3a"
  },
- "tag": "v1.9.5-addon1.0.6-tips1.0.9-col1.1.0-dun1.3.4-loot1.1.5-fish1.0.0",
- "version": "1.0.9"
+ "tag": "v1.9.5-addon1.0.6-tips1.0.10-col1.1.0-dun1.3.5-loot1.1.6-fish1.0.0",
+ "version": "1.0.10"
 }

@@ -152,7 +152,7 @@ ns.data.PRIEST = {
     { name = "Darkness", spells = { 15259 }, effects = { { stat = "damage", values = { 2, 4, 6, 8, 10 }, scope = "Shadow damage" } } },
     { name = "Early Demise", spells = { 1310076 }, effects = { { stat = "spell_crit", values = { 15, 30 }, scope = "Shadow Word: Death on targets at or below 20% health" } } },
     { name = "Holy Specialization", spells = { 14889 }, effects = { { stat = "spell_crit", values = { 1, 2, 3, 4, 5 }, scope = "Holy spells" } } },
-    { name = "Improved Mind Flay", spells = { 1225139 }, effects = { { stat = "damage", values = { 10, 20 }, scope = "Mind Flay" } } },
+    { name = "Improved Mind Flay", spells = { 1225139 }, effects = { { stat = "damage", values = { 18, 35 }, scope = "Mind Flay" } } },
     { name = "Improved Power Word: Shield", spells = { 14748 }, effects = { { stat = "healing", values = { 7, 14, 20 }, scope = "Power Word: Shield absorb" } } },
     { name = "Improved Renew", spells = { 14908 }, effects = { { stat = "healing", values = { 5, 10, 15 }, scope = "Renew" } } },
     { name = "Renewed Hope", spells = { 425280 }, effects = { { stat = "spell_crit", values = { 2, 4, 6, 8, 10 }, scope = "heals on targets with Weakened Soul" } } },
