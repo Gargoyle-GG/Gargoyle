@@ -403,6 +403,29 @@ function fake.olderTalents()
     return t[1], "icon", t[2], t[3], t[4], t[5]
   end
 end
+-- Dual spec as older clients have it: two sets of talents (fake.char.sets), the active one
+-- from GetActiveTalentGroup, and GetTalentInfo's 5th value naming a set (fake.ignoresGroup: a
+-- client that shows the active set whatever it's asked). fake.switchTo(n) is the game
+-- switching sets (the player clicking it: Gargoyle never does).
+function fake.dualSpec()
+  fake.olderTalents()
+  fake.char.active = 1
+  fake.char.sets = { fake.char.talents, {
+    { { "Arcane Subtlety", 2, 1, 0, 2, 11210 }, { "Arcane Focus", 1, 2, 0, 5, 11222 } },
+    { { "Improved Fireball", 1, 3, 5, 5, 11069 } },
+    { { "Improved Frostbolt", 1, 2, 0, 5, 11070 } } } }
+  GetNumTalentGroups = function() return 2 end
+  GetActiveTalentGroup = function() return fake.char.active end
+  GetTalentInfo = function(tab, index, _, _, group)
+    local t = fake.char.sets[(not fake.ignoresGroup and group) or fake.char.active][tab][index]
+    return t[1], "icon", t[2], t[3], t[4], t[5]
+  end
+end
+function fake.switchTo(n)
+  fake.char.active = n
+  fake.char.talents = fake.char.sets[n]
+  fake.fire("ACTIVE_TALENT_GROUP_CHANGED")
+end
 -- The game's talent window (Blizzard_PlayerSpells, loaded when it's first opened):
 -- fake.openTalents() loads it and shows it, with a button for each talent, as the game draws
 -- it; fake.redrawTalents() is the game redrawing it after a change. Nothing that changes
@@ -415,8 +438,13 @@ end
 function EventRegistry:TriggerEvent(event, ...)
   for _, c in ipairs(self.callbacks[event] or {}) do c.fn(c.owner, ...) end
 end
-local function never() error("Gargoyle must never change talents") end
+local function never() fake.forbidden = true; error("Gargoyle must never change talents") end  -- (noted too: a pcall would hide the error)
 C_Traits.PurchaseRank, C_Traits.RefundRank, C_Traits.CommitConfig, C_ClassTalents.CommitConfig = never, never, never, never
+-- (nor switch sets of talents or gear: dual spec is only ever read)
+C_ClassTalents.LoadConfig, C_ClassTalents.SwitchToLoadoutByIndex = never, never
+SetActiveTalentGroup, SetActiveSpecGroup, C_SpecializationInfo.SetActiveSpecGroup = never, never, never
+C_EquipmentSet = { UseEquipmentSet = never }
+UseEquipmentSet, EquipPendingItem, AutoEquipCursorItem, PickupInventoryItem = never, never, never, never
 function fake.redrawTalents()
   EventRegistry:TriggerEvent("TalentFrameBase.ButtonsUpdated", 500)
 end
@@ -1123,6 +1151,53 @@ def test_raid_signups_default_to_the_imported_character_you_play():
     assert "Jaina In Game" in game.dropdowns()[0]
 
 
+def dual_spec_api():
+    """API with Jainamage on two specs (Frost the main one) and signed up as Frost; Thrall's
+    signup is as Fire."""
+    import copy
+    api = copy.deepcopy(API)
+    api["characters"][0]["specs"] = [{"slot": 1, "name": "Frost"}, {"slot": 0, "name": "Arcane"}]
+    molten = api["guilds"][0]["raids"][1]
+    molten["signups"][0]["spec"] = "Fire"
+    molten["signups"][1].update(spec="Frost", spec_slot=1)
+    return api
+
+
+def test_signing_up_in_game_with_either_spec():
+    """Dual spec: the Character dropdown lists both specs (main first), starts on the one signed
+    up with, and the signup sent says which; the roster names the specs."""
+    game = Game(sync_lua(dual_spec_api(), {}))
+    game.slash()
+    text = game.texts()
+    assert "Tanks (1): |cff3fc7ebThrallmage|r (Fire)" in text
+    assert "|cffe0c040Tentative|r as Healer on Jainamage (Frost)" in text
+    assert game.dropdowns()[0] == "|cff3fc7ebJainamage · Frost|r"
+    character = next(w for w in game.fake.widgets.values() if w.kind == "DropdownButton" and w.IsVisible(w))
+    character.GenerateMenu(character)
+    assert [r.text for r in character.radios.values()] == [
+        "|cff3fc7ebJainamage · Frost|r", "|cff3fc7ebJainamage · Arcane|r", "|cff3fc7ebJainalt|r"]
+    game.choose("Jainamage · Arcane")
+    game.click("Coming")
+    (action,) = game.outbox()
+    assert (action["character"], action["spec"], action["status"]) == (11, 0, "accepted")
+    assert "|cff40c040Coming|r as Healer on Jainamage (Arcane)  |cffb0b0b0(waiting to sync)|r" in game.texts()
+    # A character with one spec sends none, as before.
+    game.choose("Jainalt")
+    game.click("Coming")
+    (action,) = game.outbox()
+    assert action["character"] == 12 and "spec" not in action
+
+
+def test_a_signup_from_an_older_addon_keeps_its_spec():
+    """An outbox signup without a spec (made before this version) shows the spec the website has."""
+    saved = """GargoyleDB = { modules = {}, outbox = {
+      { id = "a", raid = 1, character = 11, status = "accepted", role = "healer", at = %d, title = "Molten Core", start = %d },
+    } }""" % (NOW - 50, NOW + 86400)
+    game = Game(sync_lua(dual_spec_api(), {}), saved=saved)
+    game.slash()
+    assert "|cff40c040Coming|r as Healer on Jainamage (Frost)  |cffb0b0b0(waiting to sync)|r" in game.texts()
+
+
 def test_events_the_game_doesnt_have_are_skipped():
     saved = 'fake.unknownEvents = { CHARACTER_POINTS_CHANGED = true }; GargoyleDB = { characters = { ["Player-1-00ABCDEF"] = { picked = 1 } } }'
     game = Game(sync_lua(API, {}), saved)
@@ -1137,6 +1212,134 @@ def test_older_talent_functions():
     game.click("Keep it up to date")
     entry = game.db.characters["Player-1-00ABCDEF"]
     assert [(t.tab, t.row, t.col, t.rank, t.name) for t in entry.talents.values()] ==         [(1, 2, 1, 2, "Arcane Subtlety"), (3, 1, 2, 5, "Improved Frostbolt")]
+
+
+# ---- Dual spec: the game's two sets of talents ----
+
+KEY = "Player-1-00ABCDEF"
+SET_1 = [(1, 2, "Arcane Subtlety"), (3, 5, "Improved Frostbolt")]
+SET_2 = [(2, 5, "Improved Fireball")]
+
+
+def talents_of(part):
+    return None if part is None else [(t.tab, t.rank, t.name) for t in part.values()]
+
+
+def gear_of(part):
+    return None if part is None else [g.item for g in part.values()]
+
+
+def dual_game(extra="", sync=None):
+    game = Game(sync or sync_lua(API, {}), "fake.dualSpec()" + extra)
+    game.slash()
+    game.click("Characters")
+    game.click("Keep it up to date")
+    return game
+
+
+def test_dual_spec_each_set_is_kept_on_its_own():
+    game = dual_game()
+    entry = game.db.characters[KEY]
+    # The active set at the top (as older apps read it), and each set's last read.
+    assert entry.talent_group == 1 and talents_of(entry.talents) == SET_1
+    assert talents_of(entry.groups[1].talents) == SET_1 and gear_of(entry.groups[1].gear) == [240056, 240052, 234571]
+    # The other set's talents (the game shows them), but never gear: only what's worn is known.
+    assert talents_of(entry.groups[2].talents) == SET_2 and entry.groups[2].gear is None
+    assert entry.groups[1].at == entry.groups[2].at == NOW
+    # The player switches to set 2; an equipment set swaps its gear in, item by item.
+    game.fake.now = NOW + 5
+    game.fake.switchTo(2)
+    game.lua.execute('fake.char.gear[1] = "|Hitem:240057:0|h"; fake.char.ids[1] = 240057')
+    game.fake.fire("PLAYER_EQUIPMENT_CHANGED")
+    game.fake.runTimers()  # (the gear's own read, and the switch's: too soon after the gear changed)
+    entry = game.db.characters[KEY]
+    assert entry.talent_group == 1 and entry.at == NOW and len(game.fake.timers) == 1  # nothing kept mid-switch
+    game.fake.now = NOW + 20
+    game.fake.runTimers()
+    entry = game.db.characters[KEY]
+    assert entry.talent_group == 2 and entry.at == NOW + 20
+    assert talents_of(entry.talents) == SET_2 and gear_of(entry.gear) == [240057, 240052, 234571]
+    assert talents_of(entry.groups[2].talents) == SET_2 and gear_of(entry.groups[2].gear) == [240057, 240052, 234571]
+    assert entry.groups[2].at == NOW + 20
+    # Set 1 as it was: its own gear, its own time.
+    assert talents_of(entry.groups[1].talents) == SET_1 and gear_of(entry.groups[1].gear) == [240056, 240052, 234571]
+    assert entry.groups[1].at == NOW
+    # Talents that can't be read now fall back to this set's own, never the other's.
+    game.lua.execute("GetTalentInfo = function() return nil end")
+    game.fake.now = NOW + 30
+    game.fake.fire("CHARACTER_POINTS_CHANGED")
+    game.fake.runTimers()
+    entry = game.db.characters[KEY]
+    assert talents_of(entry.talents) == SET_2 and entry.at == NOW + 20
+    assert game.fake.forbidden is None  # (never switched anything: see never() in FAKE_GAME)
+
+
+def test_a_set_change_between_scheduling_and_reading_waits_again():
+    game = dual_game()
+    game.fake.now = NOW + 10
+    game.fake.switchTo(2)
+    game.lua.execute("fake.char.active = 1; fake.char.talents = fake.char.sets[1]")  # (back, no event yet)
+    game.fake.runTimers()
+    assert len(game.fake.timers) == 1 and game.db.characters[KEY].groups[2].gear is None  # not read: waits again
+    game.fake.runTimers()  # (the same set since: read)
+    entry = game.db.characters[KEY]
+    assert entry.talent_group == 1 and entry.groups[2].gear is None and len(game.fake.timers) == 0
+    # In combat when the switch has settled: read after the fight, as always.
+    game.fake.switchTo(2)
+    game.fake.combat = True
+    game.fake.runTimers()
+    assert game.db.characters[KEY].talent_group == 1
+    game.fake.combat = False
+    game.fake.fire("PLAYER_REGEN_ENABLED")
+    game.fake.runTimers()
+    assert game.db.characters[KEY].talent_group == 2 and game.fake.forbidden is None
+
+
+def test_an_other_set_read_the_same_as_the_active_one_is_not_trusted():
+    game = dual_game("; fake.ignoresGroup = true")  # (the game ignores which set is asked for)
+    entry = game.db.characters[KEY]
+    assert entry.talent_group == 1 and talents_of(entry.groups[1].talents) == SET_1 and entry.groups[2] is None
+
+
+def test_one_set_of_talents_sends_no_second_set():
+    # WoW Forever's talent tree: the active set only; no second set without the game saying so.
+    game = Game(sync_lua(API, {}), "C_SpecializationInfo.GetActiveSpecGroup = function() return 2 end")
+    game.slash()
+    game.click("Characters")
+    game.click("Keep it up to date")
+    entry = game.db.characters[KEY]
+    assert entry.talent_group == 1 and talents_of(entry.groups[1].talents) == SET_1 and entry.groups[2] is None
+    # A one-set client keeps falling back to the entry's own parts, as before.
+    game.fake.char.configID = None
+    game.fake.now = NOW + 60
+    game.fake.char.level = 59
+    game.fake.fire("PLAYER_LEVEL_UP")
+    game.fake.runTimers()
+    entry = game.db.characters[KEY]
+    assert entry.level == 59 and talents_of(entry.talents) == SET_1
+
+
+def test_an_older_app_gets_no_talent_group():
+    old_app = sync_lua(API, {}).replace("sends_specs = true,", "")
+    assert old_app != sync_lua(API, {})
+    game = dual_game(sync=old_app)
+    entry = game.db.characters[KEY]
+    assert entry.talent_group is None and talents_of(entry.talents) == SET_1
+    assert [(g.slot, g.item) for g in entry.gear.values()] == [(1, 240056), (9, 240052), (16, 234571)]
+
+
+def test_upgrading_from_the_old_saved_shape():
+    # Saved before dual spec: one copy, from whichever set was active then. It isn't moved into a set.
+    saved = ('GargoyleDB = { characters = { ["Player-1-00ABCDEF"] = { picked = %d, at = %d, name = "Jainamage",'
+             ' talents = { { tab = 1, rank = 1, name = "Old" } }, gear = { { slot = 1, item = 1 } } } } }') % (NOW - 99, NOW - 50)
+    game = Game(sync_lua(API, {}), saved + "; fake.dualSpec(); fake.char.active = 2; fake.char.talents = fake.char.sets[2];"
+                " fake.char.gear = {}")  # (gear not loaded yet)
+    game.fake.runTimers()
+    entry = game.db.characters[KEY]
+    assert entry.talent_group == 2 and talents_of(entry.talents) == SET_2
+    assert entry.gear is None  # (not the old copy: it may be the other set's)
+    assert talents_of(entry.groups[2].talents) == SET_2 and entry.groups[2].gear is None
+    assert talents_of(entry.groups[1].talents) == SET_1 and entry.groups[1].gear is None
 
 
 def test_professions_without_the_skills_page():

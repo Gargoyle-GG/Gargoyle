@@ -175,6 +175,33 @@ def test_characters_from_saved_data():
     assert c["talents"] == [{"tab": 1, "row": 1, "col": 1, "rank": 1, "name": "N" * 60, "spell": None}]
     assert c["gear"] is None and c["skills"] == [{"name": "Tailoring", "rank": None}]
     assert sync_file.characters({"GargoyleDB": {"characters": []}}) == [] and sync_file.characters({}) == []
+    # From an older addon (no sets of talents): sent as before, without them.
+    assert "talent_group" not in c and "groups" not in c
+
+
+def test_both_sets_of_talents_from_saved_data():
+    """Dual spec: the active set (talent_group) and each set's last read (groups), checked and
+    cut; the data file tells the addon this app passes them on."""
+    talent = {"tab": 2, "row": 1, "col": 3, "rank": 5, "name": "Improved Fireball", "evil": 1}
+    base = {"picked": 5, "at": 9, "name": "A", "class": "MAGE", "level": 60}
+    saved = {"GargoyleDB": {"characters": {
+        "both": {**base, "talent_group": 2, "groups": [
+            {"talents": [talent] * 200, "gear": [{"slot": 1, "item": 5, "enchant": 0}], "at": 7},
+            {"talents": [talent], "at": 9, "junk": "x"}, {"talents": [], "at": 9}]},
+        "second": {**base, "talent_group": 2, "groups": {2: {"gear": "junk", "at": 9}, 5: {"at": 9}, 1: {"at": "x"}}},
+        "odd": {**base, "talent_group": 3, "groups": [{"at": 9}]},
+    }}}
+    found = {c["key"]: c for c in sync_file.characters(saved)}
+    both = found["both"]
+    assert "talents" in both and "gear" in both  # (the active set's, at the top, as older websites read it)
+    assert both["talent_group"] == 2 and [g["group"] for g in both["groups"]] == [1, 2]
+    one, two = both["groups"]
+    assert len(one["talents"]) == 150 and one["gear"] == [{"slot": 1, "item": 5, "enchant": 0}] and one["at"] == 7
+    assert two == {"group": 2, "at": 9, "gear": None,
+                   "talents": [{"tab": 2, "row": 1, "col": 3, "rank": 5, "name": "Improved Fireball", "spell": None}]}
+    assert found["second"]["groups"] == [{"group": 2, "at": 9, "talents": None, "gear": None}]
+    assert "talent_group" not in found["odd"] and "groups" not in found["odd"]
+    assert sync_file.sync_table({}, {})["sends_specs"] is True
 
 
 def test_outbox_skips_ids_the_website_would_refuse():
@@ -216,6 +243,33 @@ def test_talent_plans_in_the_data_file():
     env = load_in_lua(sync_file.sync_lua(api, {}))
     first = env.GargoyleSync.characters[1].talents[2]
     assert first.name == HOSTILE[0][:60] and first.spells[10] == 10
+
+
+def test_raid_specs_in_the_data_file():
+    """Dual spec: a character's two specs and each signup's spec are copied, checked and cut;
+    the outbox passes on the spec picked in game (older addons pick none: no field)."""
+    specs = [{"slot": 1, "name": "Frost"}, {"slot": 0, "name": HOSTILE[0] * 3}]
+    api = {"characters": [{"id": 1, "name": "Two", "class": "mage", "specs": specs},
+                          {"id": 2, "name": "Bad", "class": "mage", "specs": [{"slot": 2, "name": "x"}, {"slot": 0, "name": "y"}]},
+                          {"id": 3, "name": "Same", "class": "mage", "specs": [{"slot": 0, "name": "x"}, {"slot": 0, "name": "y"}]},
+                          {"id": 4, "name": "Bool", "class": "mage", "specs": [{"slot": True, "name": "x"}, {"slot": 0, "name": "y"}]},
+                          {"id": 5, "name": "Old website", "class": "mage"}],
+           "guilds": [{"id": 1, "name": "G", "raids": [{"id": 3, "start": 5, "signups": [
+               {"name": "A", "spec": "Frost" * 20, "mine": True, "character": 1, "spec_slot": 1},
+               {"name": "B", "spec": "Arcane", "spec_slot": 0},  # (not yours: no slot)
+               {"name": "C", "mine": True, "character": 3, "spec_slot": 7}]}]}]}
+    table = sync_file.sync_table(api, {})
+    two, *others = table["characters"]
+    assert two["specs"] == [{"slot": 1, "name": "Frost"}, {"slot": 0, "name": (HOSTILE[0] * 3)[:60]}]
+    assert all("specs" not in c for c in others)
+    a, b, c = table["guilds"][0]["raids"][0]["signups"]
+    assert (a["spec"], a["spec_slot"]) == (("Frost" * 20)[:40], 1)
+    assert b["spec"] == "Arcane" and "spec_slot" not in b and "spec" not in c and "spec_slot" not in c
+    env = load_in_lua(sync_file.sync_lua(api, {}))
+    assert env.GargoyleSync.characters[1].specs[1].slot == 1
+    saved = {"GargoyleDB": {"outbox": [{"id": "a", "raid": 1, "character": 2, "status": "accepted", "role": "dps", "at": 5, "spec": 1},
+                                       {"id": "b", "raid": 1, "character": 2, "status": "accepted", "role": "dps", "at": 5, "spec": 4}]}}
+    assert [a.get("spec", "none") for a in sync_file.outbox(saved)] == [1, "none"]
 
 
 def test_upgrade_picks_in_the_data_file():

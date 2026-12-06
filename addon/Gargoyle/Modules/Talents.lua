@@ -31,9 +31,7 @@ local plain = ns.Plain
 
 -- With dual spec, each set of talents has a plan of its own.
 local function talentSet()
-  local get = (C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup) or GetActiveTalentGroup
-  local set = get and get()
-  return type(set) == "number" and set or 1
+  return ns.ActiveTalentGroup()
 end
 
 function Talents.PlanKey()

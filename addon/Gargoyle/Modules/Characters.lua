@@ -12,6 +12,10 @@
 -- the gear); reading waits a few seconds after a change, and for the end of combat; and of
 -- the skills only the professions are kept, so weapon skills going up as you fight don't
 -- count as a change to send. (Not read at logout: by then the game reports no gear.)
+--
+-- Dual spec: the game's two sets of talents are kept apart (entry.groups, see Save), each
+-- read only while it's active (the other set's talents too where the game shows them).
+-- Gargoyle only reads which set is active: it never switches sets, talents or gear.
 local _, ns = ...
 
 local Characters = {
@@ -30,7 +34,7 @@ local EVENTS = {
   PLAYER_ENTERING_WORLD = "all", PLAYER_LEVEL_UP = "all",
   PLAYER_EQUIPMENT_CHANGED = "gear",
   CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", TRAIT_CONFIG_UPDATED = "talents",
-  ACTIVE_TALENT_GROUP_CHANGED = "talents",
+  ACTIVE_TALENT_GROUP_CHANGED = "all", -- (dual spec: read once the switch has settled, see switched())
   SKILL_LINES_CHANGED = "skills",
 }
 -- The professions the website knows. A skill the game says can be unlearned counts too
@@ -63,12 +67,18 @@ local function readTreeTalents()
   return talents
 end
 
--- Older clients: three talent tabs, each with its talents in rows and columns.
-local function readTabTalents()
+-- Older clients: three talent tabs, each with its talents in rows and columns. `group`: a set
+-- of talents (dual spec) other than the active one, as GetTalentInfo's 5th value.
+local function readTabTalents(group)
   local talents = {}
   for tab = 1, GetNumTalentTabs() do
     for index = 1, GetNumTalents(tab) do
-      local name, _, row, col, rank = GetTalentInfo(tab, index)
+      local name, _, row, col, rank
+      if group then
+        name, _, row, col, rank = GetTalentInfo(tab, index, false, false, group)
+      else
+        name, _, row, col, rank = GetTalentInfo(tab, index)
+      end
       if type(name) ~= "string" or type(rank) ~= "number" then return end
       if rank > 0 then talents[#talents + 1] = { tab = tab, row = row, col = col, rank = rank, name = name } end
     end
@@ -88,6 +98,29 @@ local function readTalents(level)
   end
   -- None spent from level 10 on: most likely not loaded yet.
   if not talents or (#talents == 0 and level >= 10) then return end
+  return talents
+end
+
+local function same(a, b)
+  if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+  for k, v in pairs(a) do
+    if not same(v, b[k]) then return false end
+  end
+  for k in pairs(b) do
+    if a[k] == nil then return false end
+  end
+  return true
+end
+
+-- Dual spec: the set of talents that isn't active, where the game shows it. Only with the
+-- older talent functions (GetTalentInfo's 5th value names the set; WoW Forever's talent tree
+-- shows the active set only), and only trusted when it differs from the active set's: a game
+-- that ignores the 5th value shows the active set again. Nil otherwise.
+local function readOtherTalents(level, active, activeTalents)
+  if not activeTalents or (C_Traits and C_Traits.GetTreeNodes) then return end
+  if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) or ns.TalentGroups() ~= 2 then return end
+  local talents = readTabTalents(3 - active)
+  if not talents or (#talents == 0 and level >= 10) or same(talents, activeTalents) then return end
   return talents
 end
 
@@ -145,7 +178,8 @@ end
 
 -- Everything the website uses, as the game shows it now (or only the parts asked for, as
 -- { gear = true }). Each part is read on its own: one that fails is left out (and kept as it
--- was) without stopping the rest.
+-- was) without stopping the rest. Also: whether an item's details weren't loaded yet, which
+-- set of talents is active (1 or 2), and the other set's talents when the game shows them.
 function Characters.Read(parts)
   local raceName, raceFile = UnitRace("player")
   local _, classFile = UnitClass("player")
@@ -154,10 +188,15 @@ function Characters.Read(parts)
     name = ns.PlayerName(), class = classFile, race = raceFile, race_name = raceName,
     faction = UnitFactionGroup("player"), level = level, at = time(),
   }
-  local missing = false
+  local missing, other = false, nil
+  local group = ns.TalentGroups() == 2 and ns.ActiveTalentGroup() or 1
   if not parts or parts.talents then
     local ok, talents = pcall(readTalents, level)
     character.talents = ok and talents or nil
+    if ns.TalentGroups() == 2 then
+      local fine, found = pcall(readOtherTalents, level, group, character.talents)
+      other = fine and found or nil
+    end
   end
   if not parts or parts.gear then
     local ok, gear, notLoaded = pcall(readGear)
@@ -168,7 +207,7 @@ function Characters.Read(parts)
     local ok, skills = pcall(readSkills)
     character.skills = ok and skills or nil
   end
-  return character, missing
+  return character, missing, group, other
 end
 
 -- ---- Picking ----
@@ -179,32 +218,60 @@ function Characters.Entry(key)
 end
 
 local retries = 0
+local switch -- while the game is switching sets of talents (see Watching below)
 
-local function same(a, b)
-  if type(a) ~= "table" or type(b) ~= "table" then return a == b end
-  for k, v in pairs(a) do
-    if not same(v, b[k]) then return false end
+-- Dual spec: the last read of each set of talents kept in the saved entry, checked:
+-- [1], [2] = { talents, gear, at }.
+local function savedGroups(entry)
+  local groups = {}
+  for g = 1, 2 do
+    local set = type(entry.groups) == "table" and entry.groups[g]
+    if type(set) == "table" and type(set.at) == "number" then
+      groups[g] = { talents = type(set.talents) == "table" and set.talents or nil,
+                    gear = type(set.gear) == "table" and set.gear or nil, at = set.at }
+    end
   end
-  for k in pairs(b) do
-    if a[k] == nil then return false end
-  end
-  return true
+  return groups
 end
 
 -- Read the character you're playing into GargoyleDB, if it's picked (all of it, or only the
 -- parts asked for). A part not read, or that the game didn't show this time, stays as it
 -- was. If nothing changed, the saved entry is left alone, keeping the time it was last
 -- read, so there's nothing new for the app to send.
+--
+-- Dual spec: the entry's talents and gear are always the active set's (what older apps and
+-- the website read), and entry.groups keeps the last read of each set, with its own time.
+-- A set is only filled from reads made while it was active (gear is always what's worn), so
+-- one set's talents or gear never end up in the other's. entry.talent_group (the active set)
+-- is written only for an app that passes the sets on (GargoyleSync.sends_specs).
 function Characters.Save(parts)
   local key = ns.PlayerKey()
   local entry = Characters.Entry(key)
   if not entry then return end
-  local character, missing = Characters.Read(parts)
+  local character, missing, group, other = Characters.Read(parts)
   character.picked = entry.picked
+  local oneSet = ns.TalentGroups() == 1
+  local groups = savedGroups(entry)
+  if oneSet then groups[2] = nil end
+  local set = groups[group]
   for _, part in ipairs(PARTS) do
-    if character[part] == nil then character[part] = entry[part] end
+    if character[part] == nil then
+      if part ~= "skills" then character[part] = set and set[part] end
+      -- (the entry's own: the active set's when there's only one; skills are shared)
+      if character[part] == nil and (oneSet or part == "skills") then character[part] = entry[part] end
+    end
   end
   local at = character.at
+  if (character.talents ~= nil or character.gear ~= nil)
+      and not (set and same(set.talents, character.talents) and same(set.gear, character.gear)) then
+    groups[group] = { talents = character.talents, gear = character.gear, at = at }
+  end
+  if other then
+    local was = groups[3 - group]
+    if not (was and same(was.talents, other)) then groups[3 - group] = { talents = other, gear = was and was.gear, at = at } end
+  end
+  character.groups = next(groups) and groups or nil
+  if ns.sync and ns.sync.sendsSpecs then character.talent_group = group end
   character.at = entry.at
   if not (entry.at and same(character, entry)) then
     character.at = at
@@ -215,7 +282,9 @@ function Characters.Save(parts)
     retries = 0
   elseif retries < RETRIES and C_Timer then
     retries = retries + 1
-    C_Timer.After(5, function() Characters.Save({ gear = true }) end)
+    C_Timer.After(5, function()
+      if not switch then Characters.Save({ gear = true }) end -- (a switch of talents reads everything after)
+    end)
   end
 end
 
@@ -285,9 +354,11 @@ end
 local watcher = CreateFrame("Frame")
 local scheduled, afterCombat = false, false
 local pending = {} -- the parts to read when the timer's up
+local lastGear = 0 -- when the worn gear last changed
 
 local function readPending()
   scheduled = false
+  if switch then return end -- (a switch of talents is settling: its own read comes after)
   if InCombatLockdown and InCombatLockdown() then
     afterCombat = true -- (kept for after the fight: no work while it lasts)
     return
@@ -309,8 +380,38 @@ local function readSoon(part)
   C_Timer.After(DELAY, readPending)
 end
 
+-- Dual spec: after the game switches sets of talents, the new set's talents and its gear (an
+-- equipment set swapping in, item by item) take a while to arrive. Everything is read once it
+-- has settled: SWITCH_DELAY seconds after the switch, and only while the same set is still
+-- active and no gear has changed for SETTLE seconds; otherwise it waits again (a few times
+-- at most). Nothing is read in between, so a half-swapped set is never kept.
+local SWITCH_DELAY, SETTLE, SWITCH_WAITS = 8, 3, 10
+
+local function switchRead(token)
+  if switch ~= token then return end -- (another switch since: its own wait)
+  local group = ns.ActiveTalentGroup()
+  if (group ~= token.group or time() - lastGear < SETTLE) and token.waits < SWITCH_WAITS then
+    token.waits, token.group = token.waits + 1, group
+    C_Timer.After(SETTLE, function() switchRead(token) end)
+    return
+  end
+  switch = nil
+  readPending() -- (in combat: kept for after the fight, as any read)
+end
+
+local function switched()
+  for _, p in ipairs(PARTS) do pending[p] = true end
+  if not C_Timer then return end
+  local token = { group = ns.ActiveTalentGroup(), waits = 0 }
+  switch = token
+  C_Timer.After(SWITCH_DELAY, function() switchRead(token) end)
+end
+
 watcher:SetScript("OnEvent", function(_, event)
-  if event == "PLAYER_REGEN_ENABLED" then
+  if event == "PLAYER_EQUIPMENT_CHANGED" then lastGear = time() end
+  if event == "ACTIVE_TALENT_GROUP_CHANGED" then
+    switched()
+  elseif event == "PLAYER_REGEN_ENABLED" then
     if afterCombat then
       afterCombat = false
       readSoon()

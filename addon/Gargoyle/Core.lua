@@ -164,6 +164,27 @@ end
 
 -- ---- Talents ----
 
+-- A game function's first answer, or nil if the game hasn't it or it fails.
+local function ask(fn, ...)
+  if type(fn) ~= "function" then return end
+  local ok, value = pcall(fn, ...)
+  if ok then return value end
+end
+
+-- Dual spec: how many sets of talents the character has (2 only when the game says 2), and
+-- which is active (1 or 2; 1 when the game doesn't say). Only reads: Gargoyle never switches.
+function ns.TalentGroups()
+  local n = ask(GetNumTalentGroups)
+  if n == nil then n = ask(C_SpecializationInfo and C_SpecializationInfo.GetNumSpecGroups) end
+  return n == 2 and 2 or 1
+end
+
+function ns.ActiveTalentGroup()
+  local set = ask(C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup)
+  if set == nil then set = ask(GetActiveTalentGroup) end
+  return (set == 1 or set == 2) and set or 1
+end
+
 -- The talents in the game's talent tree, as Blizzard's talent window reads them. WoW Forever
 -- has one talent tree per class (C_Traits), with the classic three trees as groups in it.
 -- Each talent: its node id, tree number (the group's place), name, spell, points spent
@@ -228,7 +249,20 @@ local function readSignup(raw)
     name = text(raw.name, 60), class = text(raw.class, 20) or "", role = text(raw.role, 10) or "dps",
     status = text(raw.status, 10) or "", note = text(raw.note, 200) or "",
     mine = raw.mine == true, character = number(raw.character), changed = number(raw.changed),
+    spec = text(raw.spec, 40), specSlot = (raw.spec_slot == 0 or raw.spec_slot == 1) and raw.spec_slot or nil,
   }
+end
+
+-- A character's two specs to sign up for raids with: { { slot, name } }, main first (0 is
+-- Spec 1). Nil with one spec (or from an older app).
+local function readSpecs(raw)
+  local specs = {}
+  for _, s in ipairs(list(raw)) do
+    if type(s) == "table" and (s.slot == 0 or s.slot == 1) and text(s.name, 60) and #specs < 2 then
+      specs[#specs + 1] = { slot = s.slot, name = text(s.name, 60) }
+    end
+  end
+  if #specs == 2 and specs[1].slot ~= specs[2].slot then return specs end
 end
 
 local function readRaid(raw, guild)
@@ -297,12 +331,13 @@ function ns.ReadSync()
   sync.makesRaids = raw.can_make_raids == true -- (the app sends raids made in game; older ones don't)
   sync.sendsTalents = raw.sends_talents == true -- (and characters' talents, for talent plans)
   sync.sendsUpgrades = raw.sends_upgrades == true -- (and their upgrades, for the dungeon journal)
+  sync.sendsSpecs = raw.sends_specs == true -- (and passes both sets of talents on to the website)
   for _, c in ipairs(list(raw.characters)) do
     if type(c) == "table" and number(c.id) and text(c.name, 60) then
       sync.characters[#sync.characters + 1] = {
         id = c.id, name = text(c.name, 60), class = text(c.class, 20) or "", guild = number(c.guild),
         role = text(c.role, 10), game = text(c.game, 80), read = number(c.read), talents = readPlan(c.talents),
-        upgrades = readUpgrades(c.upgrades), wishlist = readWishlist(c.wishlist),
+        upgrades = readUpgrades(c.upgrades), wishlist = readWishlist(c.wishlist), specs = readSpecs(c.specs),
       }
     end
   end

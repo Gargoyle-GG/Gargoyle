@@ -121,15 +121,34 @@ function Raids.Pending(raid)
 end
 
 -- Your signup: the one waiting to sync, else what the website last said. Nil if none.
+-- spec: which of the character's specs (0 is Spec 1; nil: its main one, or as it was) and
+-- specName what to call it (nil: say nothing, as before dual spec).
 function Raids.Mine(raid)
+  local website
+  for _, s in ipairs(raid.signups) do
+    if s.mine then website = s end
+  end
   local pending = Raids.Pending(raid)
   if pending then
-    return { status = pending.status, role = pending.role, character = pending.character, note = pending.note, pending = true }
-  end
-  for _, s in ipairs(raid.signups) do
-    if s.mine then
-      return { status = s.status, role = s.role, character = s.character, note = s.note, pending = false }
+    local spec, specName = pending.spec, nil
+    if spec ~= nil then
+      specName = Raids.SpecName(Raids.Character(pending.character), spec)
+    elseif website and website.character == pending.character then -- (it keeps the spec it had)
+      spec, specName = website.specSlot, website.spec
     end
+    return { status = pending.status, role = pending.role, character = pending.character, note = pending.note,
+             spec = spec, specName = specName, pending = true }
+  end
+  if website then
+    return { status = website.status, role = website.role, character = website.character, note = website.note,
+             spec = website.specSlot, specName = website.spec, pending = false }
+  end
+end
+
+-- The name of one of a character's two specs, or nil (it has one, or no such spec).
+function Raids.SpecName(c, spec)
+  for _, s in ipairs(c and c.specs or {}) do
+    if s.slot == spec then return s.name end
   end
 end
 
@@ -146,6 +165,29 @@ function Raids.Character(id)
   for _, c in ipairs(ns.sync.characters) do
     if c.id == id then return c end
   end
+end
+
+-- What the Character dropdown offers: { character, spec, label }. A character with two specs is
+-- there twice ("Zed · Affliction", main first), any other once (spec nil).
+function Raids.Choices(raid)
+  local found = {}
+  for _, c in ipairs(Raids.Characters(raid)) do
+    if c.specs then
+      for _, s in ipairs(c.specs) do
+        found[#found + 1] = { character = c, spec = s.slot, label = c.name .. " · " .. s.name }
+      end
+    else
+      found[#found + 1] = { character = c, label = c.name }
+    end
+  end
+  return found
+end
+
+-- Which spec to offer first for a character: the one signed up with before, else its main one.
+function Raids.DefaultSpec(c, mine)
+  if not (c and c.specs) then return nil end
+  if mine and mine.character == c.id and Raids.SpecName(c, mine.spec) then return mine.spec end
+  return c.specs[1].slot
 end
 
 -- Who to sign up with: the one you used before, else the character you're playing (imported
@@ -178,7 +220,7 @@ function Raids.Roster(raid)
   if mine then
     local c = Raids.Character(mine.character)
     roster[#roster + 1] = { name = c and c.name or "You", class = c and c.class or "", role = mine.role,
-                            status = mine.status, mine = true }
+                            status = mine.status, spec = mine.specName, mine = true }
   end
   return roster
 end
@@ -192,23 +234,25 @@ function Raids.Counts(raid)
   return counts
 end
 
--- Record a signup to send. Returns nil, or why it can't be made.
-function Raids.SignUp(raid, status, characterId, role, note)
+-- Record a signup to send. spec: which of the character's two specs (nil: its main one, or the
+-- one it signed up with before). Returns nil, or why it can't be made.
+function Raids.SignUp(raid, status, characterId, role, note, spec)
   if raid.pending then return "That raid isn't on the website yet. Sign up once it's there." end
   if raid.start <= time() then return "That raid has started, so signups are closed." end
   if not isOneOf(status, STATUSES) or not isOneOf(role, ROLES) then return "Pick a status and a role." end
-  local ok = false
+  local character
   for _, c in ipairs(Raids.Characters(raid)) do
-    if c.id == characterId then ok = true end
+    if c.id == characterId then character = c end
   end
-  if not ok then return "Pick one of your characters on this guild's roster." end
+  if not character then return "Pick one of your characters on this guild's roster." end
+  if not Raids.SpecName(character, spec) then spec = nil end
   -- Only the latest change per raid needs sending.
   for i = #GargoyleDB.outbox, 1, -1 do
     if GargoyleDB.outbox[i].raid == raid.id then table.remove(GargoyleDB.outbox, i) end
   end
   GargoyleDB.outbox[#GargoyleDB.outbox + 1] = {
     id = string.format("%x-%04x", time(), math.random(0, 0xffff)),
-    raid = raid.id, character = characterId, status = status, role = role,
+    raid = raid.id, character = characterId, status = status, role = role, spec = spec,
     note = ns.Cut(note or "", 200), at = time(), title = raid.title, start = raid.start,
   }
 end
@@ -358,7 +402,7 @@ local function pick(raid)
   if not p then
     local mine, c = Raids.Mine(raid), Raids.DefaultCharacter(raid)
     local role = (mine and mine.role) or (c and c.role)
-    p = { character = c and c.id, role = isOneOf(role, ROLES) and role or "dps" }
+    p = { character = c and c.id, spec = Raids.DefaultSpec(c, mine), role = isOneOf(role, ROLES) and role or "dps" }
     picks[raid.id] = p
   end
   return p
@@ -372,7 +416,9 @@ local function rosterText(raid)
     local names = {}
     for _, s in ipairs(roster) do
       if s.status == "accepted" and s.role == role then
-        if #names < NAMES_SHOWN then names[#names + 1] = classColor(s.class) .. plain(s.name) .. "|r" end
+        if #names < NAMES_SHOWN then
+          names[#names + 1] = classColor(s.class) .. plain(s.name) .. "|r" .. (s.spec and (" (" .. plain(s.spec) .. ")") or "")
+        end
       end
     end
     if counts[role] > 0 then
@@ -479,8 +525,9 @@ function Raids:Refresh(fromMenu)
   local character = Raids.Character(p.character)
   if mine then
     local c = Raids.Character(mine.character)
-    ui.mine:SetText(string.format("%s as %s%s%s", statusText(mine.status), ROLE_LABEL[mine.role] or plain(mine.role),
-      c and (" on " .. plain(c.name)) or "", mine.pending and "  |cffb0b0b0(waiting to sync)|r" or ""))
+    ui.mine:SetText(string.format("%s as %s%s%s%s", statusText(mine.status), ROLE_LABEL[mine.role] or plain(mine.role),
+      c and (" on " .. plain(c.name)) or "", (c and mine.specName) and (" (" .. plain(mine.specName) .. ")") or "",
+      mine.pending and "  |cffb0b0b0(waiting to sync)|r" or ""))
   else
     ui.mine:SetText("|cff909090Not signed up yet.|r")
   end
@@ -488,7 +535,7 @@ function Raids:Refresh(fromMenu)
     ui.character:GenerateMenu()
     ui.role:GenerateMenu()
   end
-  ui.character:SetEnabled(#characters > 1)
+  ui.character:SetEnabled(#Raids.Choices(raid) > 1)
   ui.role:SetEnabled(character ~= nil)
   if ui.noteFor ~= raid.id then -- (a note being typed stays while the dropdowns change)
     ui.noteFor = raid.id
@@ -518,7 +565,7 @@ local function signUp(status)
   local raid = selectedRaid()
   if not raid then return end
   local p = pick(raid)
-  local problem = Raids.SignUp(raid, status, p.character, p.role, ui.note:GetText())
+  local problem = Raids.SignUp(raid, status, p.character, p.role, ui.note:GetText(), p.spec)
   ui.note:ClearFocus()
   if problem then
     ns.say(problem)
@@ -816,10 +863,10 @@ function Raids:CreatePanel(panel)
   ui.character:SetupMenu(function(_, root)
     local raid = selectedRaid()
     if not raid or raid.pending then return end
-    for _, c in ipairs(Raids.Characters(raid)) do
-      root:CreateRadio(classColor(c.class) .. plain(c.name) .. "|r",
-        function(id) return pick(raid).character == id end,
-        function(id) pick(raid).character = id; Raids:Refresh(true) end, c.id)
+    for _, choice in ipairs(Raids.Choices(raid)) do
+      root:CreateRadio(classColor(choice.character.class) .. plain(choice.label) .. "|r",
+        function(ch) local p = pick(raid); return p.character == ch.character.id and p.spec == ch.spec end,
+        function(ch) local p = pick(raid); p.character, p.spec = ch.character.id, ch.spec; Raids:Refresh(true) end, choice)
     end
   end)
 

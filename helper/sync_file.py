@@ -36,9 +36,25 @@ def _signup(s):
         return None
     out = {"name": _text(s["name"], 60), "class": _text(s.get("class"), 20), "role": _text(s.get("role"), 10),
            "status": _text(s.get("status"), 10), "note": _text(s.get("note"), 200)}
+    if _text(s.get("spec"), 40):
+        out["spec"] = _text(s["spec"], 40)  # (the spec it signed up with, when it picked one)
     if s.get("mine") is True:
         out.update(mine=True, character=_int(s.get("character")), changed=_int(s.get("changed")))
+        if _spec(s.get("spec_slot")) is not None:
+            out["spec_slot"] = s["spec_slot"]
     return out
+
+
+def _spec(value):
+    """One of a character's two specs (0 is Spec 1), or None."""
+    return value if _int(value) is not None and value in (0, 1) else None
+
+
+def _specs(value):
+    """A character's two specs to sign up for raids with: [{slot, name}], main first."""
+    out = [{"slot": s["slot"], "name": _text(s.get("name"), 60)} for s in _list(value)[:2]
+           if isinstance(s, dict) and _spec(s.get("slot")) is not None and _text(s.get("name"), 60)]
+    return out if len(out) == 2 and out[0]["slot"] != out[1]["slot"] else None
 
 
 def _raid(r):
@@ -93,6 +109,9 @@ def _character(c):
            "talents": [x for x in map(_talent, _list(c.get("talents"))) if x][:MAX_TALENTS]}
     if _text(c.get("game"), 80):
         out.update(game=_text(c["game"], 80), read=_int(c.get("read")))
+    specs = _specs(c.get("specs"))
+    if specs:
+        out["specs"] = specs
     upgrades = _upgrades(c.get("upgrades"))
     if upgrades:
         out["upgrades"] = upgrades
@@ -112,8 +131,10 @@ def sync_table(api, done, imports=None, collected=None):
     website has answered ({id: "saved" / "stale" / ...}) so the addon can let them go, and
     what the website said about each picked character ({key: "saved" / "limit" / ...}).
     can_make_raids tells the addon this app sends raids made in game, sends_talents that it
-    passes on each character's talents for talent plans, and sends_upgrades that it passes on
-    their upgrade picks for the dungeon journal (older ones do none of these). `collected`:
+    passes on each character's talents for talent plans, sends_upgrades that it passes on
+    their upgrade picks for the dungeon journal, and sends_specs that it passes the game's two
+    sets of talents on to the website (characters(): talent_group, groups) (older ones do none
+    of these). `collected`:
     for helpers, the newest Data Collector entry sent from each of its saved files ({file id:
     time}), so the collector clears what was sent."""
     api = api if isinstance(api, dict) else {}
@@ -122,6 +143,7 @@ def sync_table(api, done, imports=None, collected=None):
         "can_make_raids": True,
         "sends_talents": True,
         "sends_upgrades": True,
+        "sends_specs": True,
         "synced": _int(api.get("time")),
         "user": _text(api.get("user"), 60),
         "characters": [x for x in map(_character, _list(api.get("characters"))) if x],
@@ -159,11 +181,17 @@ def _waiting(saved, field):
 
 
 def outbox(saved):
-    """Signups made in game and not yet confirmed, as the website's /api/app/signups wants them."""
-    return [{"id": a["id"], "raid": _int(a.get("raid")), "character": _int(a.get("character")),
-             "status": _text(a.get("status"), 10), "role": _text(a.get("role"), 10),
-             "note": _text(a.get("note"), 200) or "", "at": _int(a.get("at"))}
-            for a in _waiting(saved, "outbox")]
+    """Signups made in game and not yet confirmed, as the website's /api/app/signups wants them
+    (spec: which of the character's specs, only when the addon picked one; older ones don't)."""
+    out = []
+    for a in _waiting(saved, "outbox"):
+        action = {"id": a["id"], "raid": _int(a.get("raid")), "character": _int(a.get("character")),
+                  "status": _text(a.get("status"), 10), "role": _text(a.get("role"), 10),
+                  "note": _text(a.get("note"), 200) or "", "at": _int(a.get("at"))}
+        if _spec(a.get("spec")) is not None:
+            action["spec"] = a["spec"]
+        out.append(action)
+    return out
 
 
 def wishes(saved):
@@ -192,6 +220,28 @@ def _parts(value, fields, limit):
             for entry in value[:limit] if isinstance(entry, dict)]
 
 
+TALENT_FIELDS = {"tab": int, "row": int, "col": int, "rank": int, "name": str, "spell": int}
+GEAR_FIELDS = {"slot": int, "item": int, "enchant": int}
+
+
+def _groups(c):
+    """Dual spec, from newer addons: which set of talents is active (1 or 2) and the last read of
+    each set ({"group", "at", "talents", "gear"}). {} when the addon doesn't say (an older one),
+    so the character goes as before."""
+    group = _int(c.get("talent_group"))
+    if group not in (1, 2):
+        return {}
+    raw = c.get("groups")
+    # (A Lua table numbered 1..n reads as a list; one with only [2] as a dict.)
+    pairs = enumerate(raw, 1) if isinstance(raw, list) else raw.items() if isinstance(raw, dict) else []
+    found = []
+    for n, g in pairs:
+        if _int(n) in (1, 2) and isinstance(g, dict) and _int(g.get("at")) is not None and len(found) < 2:
+            found.append({"group": n, "at": g["at"], "talents": _parts(g.get("talents"), TALENT_FIELDS, 150),
+                          "gear": _parts(g.get("gear"), GEAR_FIELDS, 25)})
+    return {"talent_group": group, "groups": found}
+
+
 def characters(saved):
     """The characters picked in game to keep up to date (GargoyleDB.characters), as the
     website's /api/app/characters wants them, from a read GargoyleDB file."""
@@ -208,8 +258,9 @@ def characters(saved):
             "class": _text(c.get("class"), 20), "race": _text(c.get("race"), 30),
             "race_name": _text(c.get("race_name"), 40), "faction": _text(c.get("faction"), 20),
             "level": _int(c.get("level")),
-            "talents": _parts(c.get("talents"), {"tab": int, "row": int, "col": int, "rank": int, "name": str, "spell": int}, 150),
-            "gear": _parts(c.get("gear"), {"slot": int, "item": int, "enchant": int}, 25),
+            "talents": _parts(c.get("talents"), TALENT_FIELDS, 150),
+            "gear": _parts(c.get("gear"), GEAR_FIELDS, 25),
             "skills": _parts(c.get("skills"), {"name": str, "rank": int}, 80),
+            **_groups(c),
         })
     return found

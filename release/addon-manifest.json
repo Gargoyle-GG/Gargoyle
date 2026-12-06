@@ -1,21 +1,21 @@
 {
  "files": {
   "Gargoyle/Camera.lua": "2e6d1dd931e1bd22f9239cf9201704da83fe2230aee426060dd810fa17970dd8",
-  "Gargoyle/Core.lua": "9739655661e916c9ef3320a6667d000dd090aaf90ee14ad83a9c265a8a9084bd",
+  "Gargoyle/Core.lua": "898520ab128d252f43ca2fff17be463cd7e8368dcec8360d19e3ef3f996d3d5d",
   "Gargoyle/Debug.lua": "e66319dfdd1bccbd5bfc3aa33f46574ebd30af2c555e33aff9e348ead48bd3b1",
-  "Gargoyle/Gargoyle.toc": "dc54eb8d3d2cb7d740cc6969b3557ce0759b4a69f6fb4f18cd2aed279370b0da",
+  "Gargoyle/Gargoyle.toc": "218eb23bbab13e6a15c84da17694c89d6c664bdd59bf09d16f5b235f998bfa34",
   "Gargoyle/Media/Badge.tga": "f1a44957f0e634c055739af3eabbe2c261fc4a6bf479727fe07c6e9120d9b224",
   "Gargoyle/Media/Portrait.tga": "6b52200f15c92fdffe1c1afc62e67c983ea586baacaa126bc7db92455097edd8",
   "Gargoyle/Media/Round.tga": "0321c1da27a4445d53deb145b6d973345c8cd82465455719fd2d7430af9ca3e1",
   "Gargoyle/MinimapButton.lua": "4fd287b79868e975538d801f9d214ead16ebaefca86f83bfd17250d13f8703bb",
   "Gargoyle/Modules/Calendar.lua": "7c2b1680f0039f437c93a4b2de7f52c5a5a095db67bdde7062fb7be8ed9c4a29",
-  "Gargoyle/Modules/Characters.lua": "352c968ef823a40dcf2314300c32bfa8feceb5ee84b992d82373fa12aec0ccb0",
+  "Gargoyle/Modules/Characters.lua": "75807f6a4bcc91523f1c0e6eac67604a23a04c6314e92add6fccfa8f323269cc",
   "Gargoyle/Modules/RaidAlerts.lua": "1a17d6f51d0f061d5008dbc4b396a6c70e1b598901c9371ff54698705d6acc2a",
-  "Gargoyle/Modules/Raids.lua": "5a1d7d7c6e0d9299d74d298d5f81c87714dc2296b19f82dda62673963ee68ceb",
-  "Gargoyle/Modules/Talents.lua": "2cf58c428bd87cdbdba88640bb3bad11bbf5801aa3a262fbc521eb5db7fd319d",
+  "Gargoyle/Modules/Raids.lua": "3846bf5d5890f675fa50a73688e1e7469eedd6ff106ee5a9f3e1d9c4248392ea",
+  "Gargoyle/Modules/Talents.lua": "0c99f1f022caa12069eab34bb71406f08c2f9e752d159d0494fea882e30de7f7",
   "Gargoyle/Upgrades.lua": "33df1f9e5644718b4054201429a4a15367a4bf5f0f037cdf649eef7549410495",
   "Gargoyle/Window.lua": "439afe44653380a70181ba8c1adaf6f81d6172f1dbc8d972181aec640c5deee5"
  },
- "tag": "v1.9.5-addon1.0.6-tips1.0.10-col1.1.0-dun1.3.6-loot1.1.7-fish1.0.0",
- "version": "1.0.6"
+ "tag": "v1.10.0-addon1.1.0-tips1.0.10-col1.1.0-dun1.3.6-loot1.1.7-fish1.0.0",
+ "version": "1.1.0"
 }
