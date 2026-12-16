@@ -40,6 +40,7 @@ BACKOFF_FIRST, BACKOFF_MOST = 60, 1800  # after a failed sync: 1 min, then twice
 SENT_KEEP_DAYS = 30
 BATCH = 50  # the website takes up to 50 signups at once
 RAID_BATCH = 20  # up to 20 raids made in game
+NOTICE_BATCH = 5  # and up to 5 notices for the coalition
 CHARACTER_BATCH = 10  # and up to 10 characters
 TIMEOUT = 20
 MAX_SAVED_BYTES = 20 * 1024 * 1024  # (lua_io's limit too; checked before the file is read in)
@@ -69,6 +70,7 @@ class Syncer:
         # signups, raids made and picked characters last read from the game's saved files.
         self.table = None
         self.actions, self.picked, self.new_raids, self.wishes = [], [], [], []
+        self.awards, self.notices = [], []  # (loot council awards, and notices for the coalition)
         self.collected = {}  # the collector's saved files, as last read: path -> (change time, id, entries)
 
     # ---- Talking to the website ----
@@ -211,6 +213,7 @@ class Syncer:
         (the latest copy of each), and the files' change times. (The raids made in game go
         in self.new_raids, and the wishlist stars in self.wishes.)"""
         actions, characters, stamps, raids, wishes = {}, {}, {}, {}, {}
+        awards, notices = {}, {}
         for path in wow_paths.saved_files(self.game_folder):
             try:
                 info = path.stat()
@@ -227,11 +230,16 @@ class Syncer:
                 raids[raid["id"]] = raid
             for wish in sync_file.wishes(saved):
                 wishes[wish["id"]] = wish
+            for award in sync_file.loot_awards(saved):
+                awards[award["id"]] = award
+            for notice in sync_file.new_notices(saved):
+                notices[notice["id"]] = notice
             for c in sync_file.characters(saved):
                 if c["key"] not in characters or c["at"] > characters[c["key"]]["at"]:
                     characters[c["key"]] = c
         self.actions, self.picked, self.new_raids = list(actions.values()), list(characters.values()), list(raids.values())
         self.wishes = list(wishes.values())
+        self.awards, self.notices = list(awards.values()), list(notices.values())
         return self.actions, self.picked, stamps
 
     def load_last(self):
@@ -410,11 +418,21 @@ class Syncer:
         new = [a for a in actions if a["id"] not in sent]
         made = [r for r in self.new_raids if r["id"] not in sent]
         starred = [w for w in self.wishes if w["id"] not in sent]
+        given = [a for a in self.awards if a["id"] not in sent]
+        posted = [n for n in self.notices if n["id"] not in sent]
         for path, key, items, batch in (("/api/app/signups", "actions", new, BATCH),
                                         ("/api/app/raids", "raids", made, RAID_BATCH),
-                                        ("/api/app/wishlist", "wishes", starred, BATCH)):
+                                        ("/api/app/wishlist", "wishes", starred, BATCH),
+                                        ("/api/app/loot", "awards", given, BATCH),
+                                        ("/api/app/notices", "notices", posted, NOTICE_BATCH)):
             for i in range(0, len(items), batch):
-                answer = self._call("POST", path, json={key: items[i:i + batch]})
+                try:
+                    answer = self._call("POST", path, json={key: items[i:i + batch]})
+                except requests.HTTPError as exc:
+                    # (a website that doesn't take loot awards or notices yet: they wait, the rest goes on)
+                    if key in ("awards", "notices") and exc.response is not None and exc.response.status_code == 404:
+                        break
+                    raise
                 for result in answer.get("results", []) if isinstance(answer, dict) else []:
                     if isinstance(result, dict) and isinstance(result.get("id"), str):
                         sent[result["id"]] = {"result": str(result.get("result")), "at": int(time.time())}
@@ -425,7 +443,8 @@ class Syncer:
             raise ValueError("the website's answer didn't make sense")
         self.config.set("helper", api.get("helper") is True)  # (the Data Collector: for helpers only)
         # What the addon may let go of: everything answered that's still in an outbox.
-        waiting = {a["id"] for a in actions} | {r["id"] for r in self.new_raids} | {w["id"] for w in self.wishes}
+        waiting = ({a["id"] for a in actions} | {r["id"] for r in self.new_raids} | {w["id"] for w in self.wishes}
+                   | {a["id"] for a in self.awards} | {n["id"] for n in self.notices})
         done = {k: v["result"] for k, v in sent.items() if k in waiting}
         self.write_sync(api, done, imports)
         # Forget answers the addon has let go of, after a while.
@@ -441,9 +460,20 @@ class Syncer:
             summary += f", {made_saved} new raid{'s' if made_saved != 1 else ''} sent"
         if saved:
             summary += f", {saved} signup{'s' if saved != 1 else ''} sent"
+        # (answered, so not sent again; the raid shows the signup the website has)
+        full = sum(1 for a in new if sent.get(a["id"], {}).get("result") == "full")
+        if full:
+            summary += (f", {full} signup{'s' if full != 1 else ''} not taken: the spots for the coalition are full "
+                        "(sign up as tentative instead)")
         if characters_saved:
             summary += f", {characters_saved} character{'s' if characters_saved != 1 else ''} updated"
         wished = sum(1 for w in starred if sent.get(w["id"], {}).get("result") == "saved")
         if wished:
             summary += f", {wished} wishlist change{'s' if wished != 1 else ''} sent"
+        awarded = sum(1 for a in given if sent.get(a["id"], {}).get("result") == "saved")
+        if awarded:
+            summary += f", {awarded} loot award{'s' if awarded != 1 else ''} sent"
+        noticed = sum(1 for n in posted if sent.get(n["id"], {}).get("result") == "saved")
+        if noticed:
+            summary += f", {noticed} notice{'s' if noticed != 1 else ''} sent"
         return summary

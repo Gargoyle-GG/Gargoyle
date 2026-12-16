@@ -21,6 +21,11 @@ site for WoW Forever. Free, like everything on Gargoyle.
   button sets the game's own map pin, only when you click it. Its Map view shows the game's
   own maps of Kalimdor and the Eastern Kingdoms (the world map's art, from the game) with a
   pin on each dungeon and raid entrance.
+- **Coalition chat** (part of the core addon): one chat for every guild in your coalition (guilds
+  linked on the website). It's one of the game's own private channels: the website makes its name
+  and password, and the app brings them. You're asked before it joins, and `/co hello` says
+  "<Your Guild> hello" there because you typed it. Nothing is ever said for you, guild chat isn't
+  copied anywhere, and it only leaves channels it joined itself.
 - **Loot** (`addon/Gargoyle_Loot`), another module addon, lists every item in the game now and
   where it comes from: dungeon and raid drops, crafting, vendors and reputation, and item sets
   (its data is `Data/Loot.lua`). Search them all, filter by slot, type, what you can use and
@@ -36,6 +41,17 @@ site for WoW Forever. Free, like everything on Gargoyle.
   sounds down while you fish, so you can hear the bite, and puts them back too. Every cast is your own key press, through the game's secure
   action button: it never watches for a bite or casts by itself, and does nothing in combat.
   The app installs it if you tick it.
+- **Council** (`addon/Gargoyle_Council`), another module addon, is loot council for raids. The
+  master looter (or the raid leader or an assistant) opens a boss's loot and starts a council
+  with a button; every raider with the addon answers in one small window (main spec, off spec,
+  minor upgrade or pass); the council the host picked votes; and the host gives the item, which
+  is announced, kept in everyone's history and handed over by the master looter. A tie is
+  settled with the players' own `/roll`. The addons talk in the game's hidden addon messages, to
+  your raid or party only. Nothing is automatic: every council, answer, vote and award is
+  someone's click. Awards go to your guild's loot history on the website through the app. The
+  app installs it if you tick it. Raiders without the addon can whisper the host their answer
+  ("ms", or "2 ms" for the second item): only the host's addon reads that, only from the
+  raid and only while the item is up, and it never whispers back.
 - **Damage tooltips** (`addon/Gargoyle_Tooltips`), a separate addon you can choose to install,
   add a breakdown of your spells' damage and healing to their tooltips: base numbers, your
   spell power's share, your talents, crit, and the average per cast, per second and per mana.
@@ -65,8 +81,8 @@ what you can read here.
 - It writes your guild's raids into a small data addon (`Interface\AddOns\Gargoyle_Sync`), which
   the game loads the next time you log in or `/reload`.
 - It installs and updates the Gargoyle addon (`Interface\AddOns\Gargoyle`), and the addons you
-  tick in its Addons tab (Dungeons and Loot, ticked to start with, and Fishing and Damage tooltips:
-  `Interface\AddOns\Gargoyle_Dungeons`, `Gargoyle_Loot`, `Gargoyle_Fishing` and `Gargoyle_Tooltips`), from these
+  tick in its Addons tab (Dungeons and Loot, ticked to start with, and Fishing, Council and Damage tooltips:
+  `Interface\AddOns\Gargoyle_Dungeons`, `Gargoyle_Loot`, `Gargoyle_Fishing`, `Gargoyle_Council` and `Gargoyle_Tooltips`), from these
   releases, but only if every file matches a manifest signed with Gargoyle's release key, which
   is kept offline and never on GitHub (see [SECURITY.md](SECURITY.md)). Unticking one removes
   that addon's folder again. For helpers, it installs the Data Collector

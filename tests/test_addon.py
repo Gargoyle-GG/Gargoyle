@@ -215,6 +215,12 @@ function methods:Click()
 end
 function methods:CreateFontString() return fake.new("FontString", nil, self) end
 function methods:CreateTexture() return fake.new("Texture", nil, self) end
+function methods:UnregisterEvent(event)
+  local frames = fake.events[event] or {}
+  for i = #frames, 1, -1 do
+    if frames[i] == self then table.remove(frames, i) end
+  end
+end
 function methods:RegisterEvent(event)
   if fake.unknownEvents and fake.unknownEvents[event] then error("unknown event " .. event) end
   fake.events[event] = fake.events[event] or {}
@@ -443,7 +449,30 @@ C_Traits.PurchaseRank, C_Traits.RefundRank, C_Traits.CommitConfig, C_ClassTalent
 -- (nor switch sets of talents or gear: dual spec is only ever read)
 C_ClassTalents.LoadConfig, C_ClassTalents.SwitchToLoadoutByIndex = never, never
 SetActiveTalentGroup, SetActiveSpecGroup, C_SpecializationInfo.SetActiveSpecGroup = never, never, never
-C_EquipmentSet = { UseEquipmentSet = never }
+-- The game's equipment sets (Equipment Manager), fake.char.equipmentSets: { [set id] = { name, items
+-- (slot -> item id, as GetItemIDs answers) } }. Only read: anything that puts a set on, saves,
+-- changes or deletes one, or moves an item is never() (a test fails if Gargoyle calls it).
+fake.char.equipmentSets = {}
+C_EquipmentSet = {
+  GetEquipmentSetIDs = function()
+    local ids = {}
+    for id in pairs(fake.char.equipmentSets) do ids[#ids + 1] = id end
+    return ids
+  end,
+  GetEquipmentSetInfo = function(id)
+    local set = fake.char.equipmentSets[id]
+    if set then return set.name, "icon", id, false, 0, 0, 0, 0, 0 end
+  end,
+  GetItemIDs = function(id)
+    local set = fake.char.equipmentSets[id]
+    return set and set.items
+  end,
+  UseEquipmentSet = never, SaveEquipmentSet = never, ModifyEquipmentSet = never, CreateEquipmentSet = never,
+  DeleteEquipmentSet = never, PickupEquipmentSet = never, AssignSetToSpec = never, UnassignEquipmentSet = never,
+  GetItemLocations = never,
+}
+EquipmentManager_UnpackLocation, EquipmentManager_EquipSet, EquipmentManager_EquipItemByLocation = never, never, never
+EquipmentManager_RunAction, EquipItemByName, PickupContainerItem = never, never, never
 UseEquipmentSet, EquipPendingItem, AutoEquipCursorItem, PickupInventoryItem = never, never, never, never
 function fake.redrawTalents()
   EventRegistry:TriggerEvent("TalentFrameBase.ButtonsUpdated", 500)
@@ -630,6 +659,7 @@ end
 C_Container = {
   GetContainerNumSlots = function(bag) return fake.bags[bag] and 16 or 0 end,
   GetContainerItemID = function(bag, slot) return fake.bags[bag] and fake.bags[bag][slot] end,
+  PickupContainerItem = never, -- (nothing is ever picked up)
 }
 GetNumSpellTabs = function() return 1 end
 GetSpellTabInfo = function() return "Mage", "icon", 0, #fake.book end
@@ -936,7 +966,7 @@ def test_the_options_page_scrolls_and_its_texts_wrap():
 
     def check(width):
         found = rows()
-        assert len(found) == 10  # (4 features, 5 more options, damage tooltips)
+        assert len(found) == 11  # (5 features, 5 more options, damage tooltips)
         for (y, label, about), (below, _, _) in zip(found, found[1:]):
             for text in (label, about) if about else (label,):
                 assert text.wordWrap is True and 40 <= text.width <= width - 16 - 32 - 2 - 16  # (wraps inside the page)
@@ -1326,6 +1356,111 @@ def test_an_older_app_gets_no_talent_group():
     entry = game.db.characters[KEY]
     assert entry.talent_group is None and talents_of(entry.talents) == SET_1
     assert [(g.slot, g.item) for g in entry.gear.values()] == [(1, 240056), (9, 240052), (16, 234571)]
+
+
+# ---- The game's equipment sets (Equipment Manager): names and items, read only ----
+
+def game_sets_of(entry):
+    sets = entry.game_sets
+    return None if sets is None else [(s.name, [(i.slot, i.item) for i in s["items"].values()]) for s in sets.values()]
+
+
+def kept_game(sets="", sync=None, extra=""):
+    """A picked character with the game's equipment sets as given (Lua: { [id] = {...} })."""
+    game = Game(sync or sync_lua(API, {}), ("fake.char.equipmentSets = " + sets) if sets else None)
+    if extra:
+        game.lua.execute(extra)
+    game.slash()
+    game.click("Characters")
+    game.click("Keep it up to date")
+    return game
+
+
+ODD_SETS = """{
+  [3] = { name = "Raid", items = { [0] = 5, [1] = 240056, [2] = 0, [3] = 1, [4] = -1, [5] = "14152", [9] = 240052.5,
+                                   [16] = 234571, [20] = 99 } },
+  [1] = { name = "A very long name for a set, cut down", items = { [1] = 240057 } },
+  [2] = { name = "Empty", items = { [1] = 0, [2] = 1, [3] = -1 } },
+  [4] = { name = 5, items = { [1] = 240056 } },
+  [5] = { name = "Bad items", items = "junk" },
+  [6] = { name = "", items = { [1] = 240056 } },
+}"""
+
+
+def test_equipment_sets_are_read_names_and_items_only():
+    game = kept_game(ODD_SETS)
+    entry = game.db.characters[KEY]
+    # By the game's order (id); 0, 1 and -1 are empty or left-out slots; ammo (0) and anything past 19 skipped.
+    assert game_sets_of(entry) == [("A very long name for a set, cu", [(1, 240057)]),
+                                   ("Raid", [(1, 240056), (16, 234571)])]
+    assert len(entry.game_sets[1].name) == 30 and entry.game_sets_read is True
+    assert game.fake.forbidden is None  # (never put on, saved, changed or moved anything)
+
+
+def test_at_most_ten_equipment_sets():
+    sets = "{" + ", ".join(f'[{i}] = {{ name = "S{i}", items = {{ [1] = {240000 + i} }} }}' for i in range(1, 15)) + "}"
+    entry = kept_game(sets).db.characters[KEY]
+    assert [name for name, _ in game_sets_of(entry)] == [f"S{i}" for i in range(1, 11)]
+
+
+def test_no_equipment_sets_is_said_so():
+    entry = kept_game().db.characters[KEY]
+    assert game_sets_of(entry) == [] and entry.game_sets_read is True
+
+
+def test_equipment_sets_without_the_games_functions():
+    # The game doesn't have them: nothing about sets, and no error.
+    for extra in ("C_EquipmentSet = nil", "C_EquipmentSet.GetItemIDs = nil", "C_EquipmentSet.GetEquipmentSetIDs = 5",
+                  "C_EquipmentSet.GetEquipmentSetIDs = function() return 'junk' end"):
+        game = kept_game('{ [1] = { name = "Raid", items = { [1] = 240056 } } }', extra=extra)
+        entry = game.db.characters[KEY]
+        assert entry.game_sets is None and entry.game_sets_read is None, extra
+        assert entry.gear is not None and len(entry.talents) == 2  # (the rest read as always)
+
+
+def test_equipment_sets_are_read_again_when_they_change():
+    game = kept_game('{ [1] = { name = "Raid", items = { [1] = 240056 } } }')
+    assert game.db.characters[KEY].at == NOW
+    # Read again, unchanged: the entry stays as it was (nothing new to send).
+    game.fake.now = NOW + 60
+    game.fake.fire("EQUIPMENT_SETS_CHANGED")
+    game.fake.runTimers()
+    assert game.db.characters[KEY].at == NOW
+    # A set saved in the Equipment Manager: read a moment later, once for a burst of changes; in combat, after it.
+    game.lua.execute('fake.char.equipmentSets[2] = { name = "PvP", items = { [1] = 240057 } }')
+    game.fake.combat = True
+    game.fake.fire("EQUIPMENT_SETS_CHANGED")
+    game.fake.fire("EQUIPMENT_SETS_CHANGED")
+    assert len(game.fake.timers) == 1
+    game.fake.runTimers()
+    assert len(game_sets_of(game.db.characters[KEY])) == 1
+    game.fake.combat = False
+    game.fake.fire("PLAYER_REGEN_ENABLED")
+    game.fake.runTimers()
+    entry = game.db.characters[KEY]
+    assert game_sets_of(entry) == [("Raid", [(1, 240056)]), ("PvP", [(1, 240057)])] and entry.at == NOW + 60
+    # A read that fails keeps the last one; another part's read keeps it too.
+    game.lua.execute("C_EquipmentSet.GetItemIDs = function() error('not now') end")
+    game.fake.now = NOW + 120
+    game.fake.fire("EQUIPMENT_SETS_CHANGED")
+    game.fake.char.level = 59
+    game.fake.fire("PLAYER_LEVEL_UP")
+    game.fake.runTimers()
+    entry = game.db.characters[KEY]
+    assert entry.level == 59 and len(game_sets_of(entry)) == 2 and entry.game_sets_read is True
+    # All deleted: an empty list, still read.
+    game.lua.execute("C_EquipmentSet.GetItemIDs = function() return {} end; fake.char.equipmentSets = {}")
+    game.fake.fire("EQUIPMENT_SETS_CHANGED")
+    game.fake.runTimers()
+    entry = game.db.characters[KEY]
+    assert game_sets_of(entry) == [] and entry.game_sets_read is True and game.fake.forbidden is None
+
+
+def test_an_older_app_gets_no_equipment_sets():
+    old_app = sync_lua(API, {}).replace("sends_gearsets = true,", "")
+    assert old_app != sync_lua(API, {})
+    entry = kept_game('{ [1] = { name = "Raid", items = { [1] = 240056 } } }', sync=old_app).db.characters[KEY]
+    assert entry.game_sets is None and entry.game_sets_read is None and entry.gear is not None
 
 
 def test_upgrading_from_the_old_saved_shape():
@@ -2709,7 +2844,8 @@ def test_the_real_journal_data_loads_and_scrolls():
     assert [s.title for s in rig.steps.values()] == ["Rig Wars", "Chief Engineer Scooty", "Gnomer-gooooone!"] and rig.steps[1].last
     journal.PickPlace(places.index(gnomeregan) + 1)
     journal.ShowView("quests")
-    assert view_button(game, "Quests (").text == "Quests (9)"  # (an Alliance Mage: not the Horde's Rig Wars chain)
+    # (an Alliance Mage: not the Horde's Rig Wars chain; since 2026-12 two "The Mad King" quests too)
+    assert view_button(game, "Quests (").text == "Quests (11)"
 
 
 # ---- The data collector (addon/Gargoyle_Collector) ----

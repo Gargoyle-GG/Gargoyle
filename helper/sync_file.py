@@ -15,7 +15,13 @@ ACTION_ID = re.compile(r"^[A-Za-z0-9:._-]{1,40}$")  # what the website accepts (
 MAX_TALENTS, MAX_SPELLS = 60, 10  # per character's talent plan, per talent
 MAX_UPGRADES = 1000  # per character: the items that are upgrades for it (the website's limit too)
 MAX_WISHES = 200  # per character's wishlist (likewise)
+MAX_GAME_SETS, GAME_SET_NAME = 10, 30  # the game's equipment sets per character, and their names
 STATUSES = ("accepted", "tentative", "declined")
+# The coalition chat's channel and password, as the website makes them (guilds.new_chat). Anything
+# else is left out, so the addon never joins a channel it shouldn't.
+CHAT_CHANNEL = re.compile(r"^Coalition[A-Z2-9]{8}$")
+CHAT_PASSWORD = re.compile(r"^[A-Z2-9]{12}$")
+MAX_GUEST_SPOTS = 40  # a raid's spots for the coalition (guilds.MAX_GUEST_SPOTS)
 ROLES = ("tank", "healer", "dps")
 
 
@@ -38,6 +44,8 @@ def _signup(s):
            "status": _text(s.get("status"), 10), "note": _text(s.get("note"), 200)}
     if _text(s.get("spec"), 40):
         out["spec"] = _text(s["spec"], 40)  # (the spec it signed up with, when it picked one)
+    if _text(s.get("guild"), 60):
+        out["guild"] = _text(s["guild"], 60)  # (from another guild in the coalition)
     if s.get("mine") is True:
         out.update(mine=True, character=_int(s.get("character")), changed=_int(s.get("changed")))
         if _spec(s.get("spec_slot")) is not None:
@@ -60,16 +68,62 @@ def _specs(value):
 def _raid(r):
     if not isinstance(r, dict) or _int(r.get("id")) is None or _int(r.get("start")) is None:
         return None
-    return {"id": r["id"], "title": _text(r.get("title"), 80), "start": r["start"], "size": _int(r.get("size")),
-            "notes": _text(r.get("notes"), 1000),
-            "signups": [x for x in map(_signup, _list(r.get("signups"))) if x]}
+    out = {"id": r["id"], "title": _text(r.get("title"), 80), "start": r["start"], "size": _int(r.get("size")),
+           "notes": _text(r.get("notes"), 1000),
+           "signups": [x for x in map(_signup, _list(r.get("signups"))) if x]}
+    if r.get("shared") is True:
+        out["shared"] = True  # (open to the guild's coalition)
+    spots = _int(r.get("guest_max"))
+    if spots is not None and 0 <= spots <= MAX_GUEST_SPOTS:
+        out["guest_max"] = spots  # (its spots for the coalition)
+    host = r.get("host")  # (a coalition guild's raid: whose it is)
+    if isinstance(host, dict) and _int(host.get("id")) is not None and _text(host.get("name"), 60):
+        out["host"] = {"id": host["id"], "name": _text(host["name"], 60)}
+    return out
+
+
+def _coalition_guild(s):
+    if isinstance(s, dict) and _int(s.get("id")) is not None and _text(s.get("name"), 60):
+        return {"id": s["id"], "name": _text(s["name"], 60)}
+
+
+def _notice(n):
+    """A coalition guilds' notice: who wrote it, for which guild, and when."""
+    if isinstance(n, dict) and _int(n.get("id")) is not None and _text(n.get("text"), 300):
+        return {"id": n["id"], "guild": _text(n.get("guild"), 60), "author": _text(n.get("author"), 60),
+                "text": _text(n["text"], 300), "at": _int(n.get("at"))}
+
+
+def _busy(b):
+    """When a coalition guild raids (for officers): its title only if that raid is open to the coalition."""
+    if isinstance(b, dict) and _int(b.get("start")) is not None and _text(b.get("guild"), 60):
+        return {"guild": _text(b["guild"], 60), "start": b["start"], "size": _int(b.get("size")),
+                "title": _text(b.get("title"), 80)}
+
+
+def _chat(c):
+    """The coalition chat (a guild in a coalition): its channel and password for the addon to join,
+    and the guild's name to show with its members' lines. None unless everything is as expected."""
+    if not isinstance(c, dict) or _int(c.get("id")) is None or not _text(c.get("name"), 60) or not _text(c.get("tag"), 60):
+        return None
+    channel, password = c.get("channel"), c.get("password")
+    if not (isinstance(channel, str) and CHAT_CHANNEL.match(channel) and isinstance(password, str) and CHAT_PASSWORD.match(password)):
+        return None
+    return {"id": c["id"], "name": _text(c["name"], 60), "channel": channel, "password": password, "tag": _text(c["tag"], 60)}
 
 
 def _guild(g):
     if not isinstance(g, dict) or _int(g.get("id")) is None or not _text(g.get("name"), 60):
         return None
-    return {"id": g["id"], "name": _text(g["name"], 60), "game": _text(g.get("game_name"), 60),
-            "officer": g.get("officer") is True, "raids": [x for x in map(_raid, _list(g.get("raids"))) if x]}
+    out = {"id": g["id"], "name": _text(g["name"], 60), "game": _text(g.get("game_name"), 60),
+           "officer": g.get("officer") is True, "raids": [x for x in map(_raid, _list(g.get("raids"))) if x],
+           "coalition": [x for x in map(_coalition_guild, _list(g.get("coalition"))[:5]) if x],
+           "notices": [x for x in map(_notice, _list(g.get("notices"))[:10]) if x],
+           "busy": [x for x in map(_busy, _list(g.get("busy"))[:30]) if x]}
+    chat = _chat(g.get("coalition_chat"))
+    if chat:
+        out["coalition_chat"] = chat  # (older websites send none)
+    return out
 
 
 def _talent(t):
@@ -133,7 +187,8 @@ def sync_table(api, done, imports=None, collected=None):
     can_make_raids tells the addon this app sends raids made in game, sends_talents that it
     passes on each character's talents for talent plans, sends_upgrades that it passes on
     their upgrade picks for the dungeon journal, and sends_specs that it passes the game's two
-    sets of talents on to the website (characters(): talent_group, groups) (older ones do none
+    sets of talents on to the website (characters(): talent_group, groups), and sends_gearsets
+    that it passes the game's equipment sets on (characters(): game_sets) (older ones do none
     of these). `collected`:
     for helpers, the newest Data Collector entry sent from each of its saved files ({file id:
     time}), so the collector clears what was sent."""
@@ -144,6 +199,9 @@ def sync_table(api, done, imports=None, collected=None):
         "sends_talents": True,
         "sends_upgrades": True,
         "sends_specs": True,
+        "sends_gearsets": True,
+        "sends_loot": True,  # (loot council awards, for the guild's loot history)
+        "sends_coalition": True,  # (raids open to the coalition, and coalition guilds' notices)
         "synced": _int(api.get("time")),
         "user": _text(api.get("user"), 60),
         "characters": [x for x in map(_character, _list(api.get("characters"))) if x],
@@ -205,10 +263,32 @@ def wishes(saved):
 def new_raids(saved):
     """Raids officers made in game and the website hasn't confirmed yet (GargoyleDB.newRaids),
     as the website's /api/app/raids wants them."""
-    return [{"id": r["id"], "guild": _int(r.get("guild")), "title": _text(r.get("title"), 80) or "",
-             "start": _int(r.get("start")), "size": _int(r.get("size")),
-             "notes": _text(r.get("notes"), 1000) or "", "at": _int(r.get("at"))}
-            for r in _waiting(saved, "newRaids")]
+    out = []
+    for r in _waiting(saved, "newRaids"):
+        raid = {"id": r["id"], "guild": _int(r.get("guild")), "title": _text(r.get("title"), 80) or "",
+                "start": _int(r.get("start")), "size": _int(r.get("size")),
+                "notes": _text(r.get("notes"), 1000) or "", "at": _int(r.get("at"))}
+        if r.get("shared") is True:
+            raid["shared"] = True  # (open to the guild's coalition)
+        out.append(raid)
+    return out
+
+
+def loot_awards(saved):
+    """Items a loot council's host gave out in game (GargoyleDB.lootAwards, Gargoyle Council), as
+    the website's /api/app/loot wants them."""
+    return [{"id": a["id"], "guild": _int(a.get("guild")), "raid": _int(a.get("raid")),
+             "character": _text(a.get("character"), 60) or "", "item": _int(a.get("item")),
+             "item_name": _text(a.get("item_name"), 120) or "", "note": _text(a.get("note"), 200) or "",
+             "at": _int(a.get("at"))}
+            for a in _waiting(saved, "lootAwards") if _text(a.get("character"), 60) and _int(a.get("at")) is not None]
+
+
+def new_notices(saved):
+    """Notices for the coalition that officers wrote in game (GargoyleDB.newNotices), as the
+    website's /api/app/notices wants them."""
+    return [{"id": n["id"], "guild": _int(n.get("guild")), "text": _text(n.get("text"), 300)}
+            for n in _waiting(saved, "newNotices") if _text(n.get("text"), 300)]
 
 
 def _parts(value, fields, limit):
@@ -242,6 +322,33 @@ def _groups(c):
     return {"talent_group": group, "groups": found}
 
 
+def _game_sets(c):
+    """The game's equipment sets, from newer addons: {"game_sets": [{"name", "items": [{"slot", "item"}]}],
+    "game_sets_read": True} when the addon read them (an empty list: the player has none), else {}
+    (an older addon, or the game didn't show them), so the website keeps what it had."""
+    if c.get("game_sets_read") is not True:
+        return {}
+    raw = c.get("game_sets")
+    # (An empty Lua table reads as {}; one numbered 1..n as a list.)
+    raw = raw if isinstance(raw, list) else [] if raw == {} else None
+    if raw is None:
+        return {}
+    sets = []
+    for s in raw[:MAX_GAME_SETS]:
+        name = _text(s.get("name"), GAME_SET_NAME) if isinstance(s, dict) else None
+        if not name:
+            continue
+        items, slots = [], set()
+        for i in _list(s.get("items"))[:19]:
+            slot, item = (_int(i.get("slot")), _int(i.get("item"))) if isinstance(i, dict) else (None, None)
+            if slot is not None and 1 <= slot <= 19 and slot not in slots and item is not None and 1 < item < 10_000_000:
+                slots.add(slot)
+                items.append({"slot": slot, "item": item})
+        if items:
+            sets.append({"name": name, "items": items})
+    return {"game_sets": sets, "game_sets_read": True}
+
+
 def characters(saved):
     """The characters picked in game to keep up to date (GargoyleDB.characters), as the
     website's /api/app/characters wants them, from a read GargoyleDB file."""
@@ -262,5 +369,6 @@ def characters(saved):
             "gear": _parts(c.get("gear"), GEAR_FIELDS, 25),
             "skills": _parts(c.get("skills"), {"name": str, "rank": int}, 80),
             **_groups(c),
+            **_game_sets(c),
         })
     return found

@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Gargoyle Council
+## Notes: Loot council for WoW Forever raids, in the Gargoyle window: the master looter (or raid leader) puts a boss's items up, every raider answers in one small window (main spec, off spec, minor upgrade or pass), the council you picked votes, and the winner is announced and handed the item. Raiders without the addon can whisper the host their answer (like "2 ms"). Shows what each raider wears, their upgrade from the Gargoyle website, what they've won lately and when their class can't use the item. Awards go to your guild's loot history on the website. Needs the Gargoyle addon. Turn it on or off in Options > AddOns > Gargoyle.
+## Author: Gargoyle
+## Version: 1.0.0
+## Dependencies: Gargoyle
+## IconTexture: Interface\AddOns\Gargoyle\Media\Badge
+
+Council.lua
+Panel.lua

@@ -204,6 +204,35 @@ def test_both_sets_of_talents_from_saved_data():
     assert sync_file.sync_table({}, {})["sends_specs"] is True
 
 
+def test_equipment_sets_from_saved_data():
+    """The game's equipment sets (names and items), checked and cut; only when the addon says it
+    read them (game_sets_read), and independent of the sets of talents."""
+    base = {"picked": 5, "at": 9, "name": "A", "class": "MAGE", "level": 60}
+    raid = {"name": "Raid" + "!" * 40, "items": [{"slot": 1, "item": 240056}, {"slot": 0, "item": 5}, {"slot": 20, "item": 5},
+                                               {"slot": 2, "item": 1}, {"slot": 3, "item": 0}, {"slot": 4, "item": -1},
+                                               {"slot": 5, "item": "14152"}, {"slot": 1, "item": 240057}, "junk",
+                                               {"slot": True, "item": 5}, {"slot": 16, "item": 234571, "evil": 1}]}
+    saved = {"GargoyleDB": {"characters": {
+        "sets": {**base, "game_sets_read": True, "game_sets": [raid, {"name": "Empty", "items": []}, {"name": 5, "items": raid["items"]},
+                                                               "junk"] + [{"name": f"S{i}", "items": [{"slot": 1, "item": 9}]} for i in range(12)]},
+        "none": {**base, "game_sets_read": True, "game_sets": {}},  # (an empty Lua table reads as {})
+        "not read": {**base, "game_sets": [raid]},
+        "odd": {**base, "game_sets_read": "yes", "game_sets": [raid]},
+        "odd list": {**base, "game_sets_read": True, "game_sets": {"1": raid}},
+        "older": base,
+    }}}
+    found = {c["key"]: c for c in sync_file.characters(saved)}
+    sets = found["sets"]["game_sets"]
+    assert found["sets"]["game_sets_read"] is True and "talent_group" not in found["sets"]
+    assert sets[0] == {"name": "Raid" + "!" * 26, "items": [{"slot": 1, "item": 240056}, {"slot": 16, "item": 234571}]}
+    # At most 10 looked at (of those, the ones without a name or an item are left out).
+    assert [s["name"] for s in sets] == ["Raid" + "!" * 26] + [f"S{i}" for i in range(6)]
+    assert found["none"]["game_sets"] == [] and found["none"]["game_sets_read"] is True
+    for key in ("not read", "odd", "odd list", "older"):
+        assert "game_sets" not in found[key] and "game_sets_read" not in found[key], key
+    assert sync_file.sync_table({}, {})["sends_gearsets"] is True and sync_file.VERSION == 1
+
+
 def test_outbox_skips_ids_the_website_would_refuse():
     saved = {"GargoyleDB": {"outbox": [{"id": "x" * 41, "raid": 1}, {"id": "bad id!", "raid": 1}, {"id": "ok-1", "raid": 1}]}}
     assert [a["id"] for a in sync_file.outbox(saved)] == ["ok-1"]
@@ -979,11 +1008,13 @@ def test_building_the_addon_zip(tmp_path):
     assert addon_install.offer({"tag": tag, "addon": entry})["version"] == build.addon_version()
     assert tag == (f"v{build.app_version()}-addon{build.addon_version()}-tips{build.addon_version('tooltips')}"
                    f"-col{build.addon_version('collector')}-dun{build.addon_version('dungeons')}"
-                   f"-loot{build.addon_version('loot')}-fish{build.addon_version('fishing')}")
+                   f"-loot{build.addon_version('loot')}-fish{build.addon_version('fishing')}"
+                   f"-cncl{build.addon_version('council')}")
     assert len(tag) <= 100 and addon_install.TAG.match(tag)  # (apps from 1.8.0 read tags up to 100 letters)
     # The module addons: likewise, each in its own folder.
     for key, folder, file in (("dungeons", "Gargoyle_Dungeons", "Data/Journal.lua"), ("loot", "Gargoyle_Loot", "Data/Loot.lua"),
-                              ("fishing", "Gargoyle_Fishing", "Bindings.xml")):
+                              ("fishing", "Gargoyle_Fishing", "Bindings.xml"),
+                              ("council", "Gargoyle_Council", "Panel.lua")):
         with zipfile.ZipFile(build.build_addon(tmp_path / "a", key)) as z:
             names = z.namelist()
             assert f"{folder}/{folder}.toc" in names and f"{folder}/{file}" in names
@@ -1184,8 +1215,8 @@ def test_the_window(tmp_path, game_folder, monkeypatch):
                 for key, (row, what, detail) in app.addon_rows.items()}
         assert rows["addon"] == ("Installed", f"Version {installed}", "pack")  # (not checked yet)
         assert rows["dungeons"][0] == rows["loot"][0] == "Not installed yet"  # (ticked until unticked)
-        assert rows["tooltips"][0] == rows["fishing"][0] == "Not installed" and rows["collector"][2] == ""  # (helpers only)
-        assert set(app.optional_on) == {"dungeons", "loot", "fishing", "tooltips"} and app.optional_on["loot"].get()
+        assert rows["tooltips"][0] == rows["fishing"][0] == rows["council"][0] == "Not installed" and rows["collector"][2] == ""  # (helpers only)
+        assert set(app.optional_on) == {"dungeons", "loot", "fishing", "council", "tooltips"} and app.optional_on["loot"].get()
         assert not app.optional_on["fishing"].get()  # (unticked until ticked)
         assert "Cast Fishing with one key (set it in Key Bindings > Gargoyle), and press it again to reel in (or right-click the bobber). A louder splash while you fish helps you hear the bite." in shown
         assert app.addons_text.cget("text") == "Not checked for updates yet." and app.update_all_button.winfo_manager() == ""
@@ -1311,7 +1342,7 @@ def test_a_release_only_builds_with_the_signed_addon(tmp_path, monkeypatch, rele
     collector = build.addon_manifest(tag, "collector")
     (tmp_path / "release" / "collector-manifest.json").write_bytes(collector)
     (tmp_path / "release" / "collector-manifest.sig").write_bytes(release_key(collector))
-    for key in ("dungeons", "loot", "fishing"):
+    for key in ("dungeons", "loot", "fishing", "council"):
         with pytest.raises(SystemExit, match=f"No signed {key}-manifest.json"):
             build.check_signed(tag)
         module = build.addon_manifest(tag, key)
@@ -1693,7 +1724,7 @@ def test_dungeons_and_loot_are_ticked_until_unticked(tmp_path):
     config = Config(tmp_path / "config.json")
     app = types.SimpleNamespace(config=config)
     wanted = {key: gargoyle_app.App.wanted(app, key) for key, _, _ in addon_install.TICKED}
-    assert wanted == {"dungeons": True, "loot": True, "fishing": False, "tooltips": False}  # (Dungeons was part of Gargoyle)
+    assert wanted == {"dungeons": True, "loot": True, "fishing": False, "council": False, "tooltips": False}  # (Dungeons was part of Gargoyle)
     config.set("dungeons", False)
     config.set("tooltips", True)
     assert not gargoyle_app.App.wanted(app, "dungeons") and gargoyle_app.App.wanted(app, "tooltips")

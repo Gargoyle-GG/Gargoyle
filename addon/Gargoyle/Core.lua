@@ -3,8 +3,8 @@
 --
 -- This is the core. Some features are addons of their own, which the Gargoyle app installs
 -- when they're ticked in its Settings: Gargoyle_Dungeons (the dungeon journal),
--- Gargoyle_Loot (every item and where it comes from) and Gargoyle_Fishing (a key that casts
--- Fishing). They use the core's helpers through the
+-- Gargoyle_Loot (every item and where it comes from), Gargoyle_Fishing (a key that casts
+-- Fishing) and Gargoyle_Council (loot council for raids). They use the core's helpers through the
 -- Gargoyle table below, and register their tabs in the window like the core's own modules.
 --
 -- Addons can't go online, so website data comes through the Gargoyle app on the
@@ -14,7 +14,9 @@
 -- button is the game's /reload.
 --
 -- Blizzard's add-on rules this follows: free, plain readable code, no ads or links,
--- nothing automated (it shows things and records your clicks), no chat traffic.
+-- nothing automated (it shows things and records your clicks). The only chat it sends is what
+-- you type after /co (Modules/Coalition.lua). Gargoyle Council, a module addon, is the one
+-- that talks to other players' addons, and says so.
 local ADDON, ns = ...
 
 ns.modules, ns.moduleOrder = {}, {}
@@ -28,6 +30,7 @@ ns.MODULE_ADDONS = {
   { key = "journal", title = "Dungeons", addon = "Gargoyle_Dungeons" },
   { key = "loot", title = "Loot", addon = "Gargoyle_Loot" },
   { key = "fishing", title = "Fishing", addon = "Gargoyle_Fishing" },
+  { key = "council", title = "Council", addon = "Gargoyle_Council" },
 }
 
 local GOLD = "|cffd4a017"
@@ -108,6 +111,8 @@ local function loadDB()
   db.modules = tableOr(db.modules)
   db.outbox = tableOr(db.outbox)
   db.newRaids = tableOr(db.newRaids) -- raids made in game by officers, waiting to sync
+  db.newNotices = tableOr(db.newNotices) -- notices for the coalition written in game by officers, waiting to sync
+  db.lootAwards = tableOr(db.lootAwards) -- items a loot council's host gave out (Gargoyle_Council), waiting to sync
   db.characters = tableOr(db.characters)
   -- Talent plans (Modules/Talents.lua): "<character key>#<talent set>" -> the website character followed.
   db.talentPlans = tableOr(db.talentPlans)
@@ -249,6 +254,7 @@ local function readSignup(raw)
     name = text(raw.name, 60), class = text(raw.class, 20) or "", role = text(raw.role, 10) or "dps",
     status = text(raw.status, 10) or "", note = text(raw.note, 200) or "",
     mine = raw.mine == true, character = number(raw.character), changed = number(raw.changed),
+    guild = text(raw.guild, 60), -- (a guest's, from another guild of the coalition)
     spec = text(raw.spec, 40), specSlot = (raw.spec_slot == 0 or raw.spec_slot == 1) and raw.spec_slot or nil,
   }
 end
@@ -270,11 +276,27 @@ local function readRaid(raw, guild)
   local raid = {
     id = raw.id, title = text(raw.title, 80) or "Raid", start = raw.start, size = number(raw.size),
     notes = text(raw.notes, 1000) or "", guild = guild, signups = {},
+    shared = raw.shared == true, -- (open to the guild's coalition)
+    guestMax = number(raw.guest_max), -- (how many from its other guilds can come; nil: no limit)
   }
+  -- A coalition guild's raid, open to yours: whose it is.
+  if type(raw.host) == "table" and number(raw.host.id) and text(raw.host.name, 60) then
+    raid.host = { id = raw.host.id, name = text(raw.host.name, 60) }
+  end
   for _, s in ipairs(list(raw.signups)) do
     raid.signups[#raid.signups + 1] = readSignup(s)
   end
   return raid
+end
+
+-- The coalition's chat (Modules/Coalition.lua): the channel the website made, its password, and
+-- the guild's name to say where you're from. Only names the website makes are taken.
+local function readChat(raw)
+  if type(raw) ~= "table" or not number(raw.id) then return end
+  local channel, password = text(raw.channel, 31), text(raw.password, 31)
+  if not channel or not password or not channel:match("^Coalition%w+$") or not password:match("^%w+$") then return end
+  return { id = raw.id, name = text(raw.name, 60) or "Your coalition", channel = channel, password = password,
+           tag = (ns.Cut(text(raw.tag, 60) or "?", 30):gsub("[|<>]", "")) }
 end
 
 -- A character's talents, as a talent plan: tree number, name, spells and points.
@@ -332,6 +354,9 @@ function ns.ReadSync()
   sync.sendsTalents = raw.sends_talents == true -- (and characters' talents, for talent plans)
   sync.sendsUpgrades = raw.sends_upgrades == true -- (and their upgrades, for the dungeon journal)
   sync.sendsSpecs = raw.sends_specs == true -- (and passes both sets of talents on to the website)
+  sync.sendsGearsets = raw.sends_gearsets == true -- (and the game's equipment sets)
+  sync.sendsLoot = raw.sends_loot == true -- (and loot council awards)
+  sync.sendsCoalition = raw.sends_coalition == true -- (and raids open to the coalition, and their notices)
   for _, c in ipairs(list(raw.characters)) do
     if type(c) == "table" and number(c.id) and text(c.name, 60) then
       sync.characters[#sync.characters + 1] = {
@@ -346,6 +371,25 @@ function ns.ReadSync()
       local guild = { id = g.id, name = text(g.name, 60), gameName = text(g.game, 60), officer = g.officer == true, raids = {} }
       for _, r in ipairs(list(g.raids)) do
         guild.raids[#guild.raids + 1] = readRaid(r, guild)
+      end
+      -- Its coalition guilds, their notices, and (for officers) when they raid.
+      guild.coalition, guild.notices, guild.busy = {}, {}, {}
+      guild.chat = readChat(g.coalition_chat)
+      for _, s in ipairs(list(g.coalition)) do
+        if type(s) == "table" and number(s.id) and text(s.name, 60) and #guild.coalition < 5 then
+          guild.coalition[#guild.coalition + 1] = { id = s.id, name = text(s.name, 60) }
+        end
+      end
+      for _, n in ipairs(list(g.notices)) do
+        if type(n) == "table" and number(n.id) and text(n.text, 300) and #guild.notices < 10 then
+          guild.notices[#guild.notices + 1] = { id = n.id, guild = text(n.guild, 60) or "?", author = text(n.author, 60) or "?",
+                                                text = text(n.text, 300), at = number(n.at) or 0 }
+        end
+      end
+      for _, b in ipairs(list(g.busy)) do
+        if type(b) == "table" and number(b.start) and text(b.guild, 60) and #guild.busy < 30 then
+          guild.busy[#guild.busy + 1] = { guild = text(b.guild, 60), start = b.start, size = number(b.size), title = text(b.title, 80) }
+        end
       end
       sync.guilds[#sync.guilds + 1] = guild
     end
@@ -640,7 +684,7 @@ SlashCmdList.GARGOYLE = function(message)
   elseif command == "camera" or command:sub(1, 7) == "camera " then
     ns.Camera.Command(command:match("^camera%s*(.*)$"))
   elseif command == "help" then
-    ns.say("/gargoyle opens the window. /gargoyle options turns features on or off. /gargoyle minimap shows or hides the minimap button. "
+    ns.say("/gargoyle opens the window. /co talks to your coalition. /gargoyle options turns features on or off. /gargoyle minimap shows or hides the minimap button. "
       .. "/gargoyle camera moves the camera sideways or up (side, up, reset). "
       .. "/gargoyle pet measures your pet's damage (start, then again to stop).")
   else

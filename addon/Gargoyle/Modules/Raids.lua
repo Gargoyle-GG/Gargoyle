@@ -28,6 +28,7 @@ local REASONS = {
   started = "the raid had already started",
   invalid = "that character isn't on the guild's roster any more",
   not_found = "the raid was deleted",
+  full = "its spots for the coalition are taken (you can still sign up as Tentative)",
 }
 -- Why it turned a new raid down.
 local MADE_REASONS = {
@@ -41,6 +42,8 @@ local KEEP_DAYS = 30 -- unsent signups older than this are dropped
 local NAMES_SHOWN = 14 -- per role in the roster
 local MAKE_DAYS = 60 -- how far ahead the New raid form's days go
 local MAX_MADE = 20 -- new raids waiting to sync at once
+local MAX_NOTICES = 5 -- and notices for the coalition
+local CLASH = 3 * 3600 -- a coalition guild's raid this close to a new one gets a heads-up
 local SIZES = { 10, 20, 25, 40 }
 local MINUTES = { 0, 15, 30, 45 }
 
@@ -66,10 +69,14 @@ end
 
 -- Every upcoming raid in your guilds, from the website.
 function Raids.List()
-  local raids, now = {}, time()
+  local raids, now, seen = {}, time(), {}
   for _, guild in ipairs(ns.sync.guilds) do
     for _, raid in ipairs(guild.raids) do
-      if raid.start > now then raids[#raids + 1] = raid end
+      -- (a coalition guild's raid comes with each of your guilds it's open to: shown once)
+      if raid.start > now and not seen[raid.id] then
+        seen[raid.id] = true
+        raids[#raids + 1] = raid
+      end
     end
   end
   table.sort(raids, sooner)
@@ -80,6 +87,75 @@ local function guildById(id)
   for _, guild in ipairs(ns.sync.guilds) do
     if guild.id == id then return guild end
   end
+end
+
+-- Whose raid it is, for showing: your guild's, or a coalition guild's.
+local function whose(raid)
+  if raid.host then return plain(raid.host.name) .. " (coalition)" end
+  return plain(raid.guild.name)
+end
+
+-- ---- Coalition guilds: raids open to them, when they raid, and notices ----
+
+function Raids.Coalition(guildId)
+  local guild = guildById(guildId)
+  return guild and guild.coalition or {}
+end
+
+-- Can a raid of this guild be opened to its coalition? (It has some, and the app passes it on.)
+function Raids.CanShare(guildId)
+  return ns.sync.sendsCoalition and #Raids.Coalition(guildId) > 0
+end
+
+-- A coalition guild's raid within three hours of `start` (officers are told when coalition guilds
+-- raid), or nil: { guild, start, size, title (only of a raid open to the coalition) }.
+function Raids.Clash(guildId, start)
+  local guild = guildById(guildId)
+  local found
+  for _, b in ipairs(guild and guild.busy or {}) do
+    if math.abs(b.start - start) < CLASH and (not found or math.abs(b.start - start) < math.abs(found.start - start)) then
+      found = b
+    end
+  end
+  return found
+end
+
+-- Every notice from your guilds and their coalitions, newest first.
+function Raids.Notices()
+  local found, seen = {}, {}
+  for _, guild in ipairs(ns.sync.guilds) do
+    for _, n in ipairs(guild.notices or {}) do
+      if not seen[n.id] then
+        seen[n.id] = true
+        found[#found + 1] = n
+      end
+    end
+  end
+  table.sort(found, function(a, b) return a.id > b.id end)
+  return found
+end
+
+-- The guild you'd post a notice for: the first you're an officer of that has a coalition.
+function Raids.NoticeGuild()
+  for _, guild in ipairs(ns.sync.guilds) do
+    if guild.officer and #(guild.coalition or {}) > 0 then return guild end
+  end
+end
+
+-- Record a notice for your guild's coalition, to send. Returns why not, or nil.
+function Raids.PostNotice(text)
+  local guild = Raids.NoticeGuild()
+  if not guild then return "Only officers of a guild in a coalition post notices." end
+  if not ns.sync.sendsCoalition then return "Notices need the newest Gargoyle app. Its window offers it when it's out: update, then reload." end
+  text = ns.Cut(strtrim(text or ""), 300)
+  if text == "" then return "Write the notice first." end
+  if #GargoyleDB.newNotices >= MAX_NOTICES then
+    return "That's as many notices as can wait to sync. Send them first (Reload UI with the Gargoyle app running)."
+  end
+  GargoyleDB.newNotices[#GargoyleDB.newNotices + 1] = {
+    id = string.format("n%x-%04x", time(), math.random(0, 0xffff)), guild = guild.id, text = text, at = time(),
+  }
+  return nil
 end
 
 -- The guilds you can make raids in (you're an officer there).
@@ -98,7 +174,8 @@ function Raids.Made()
   for _, r in ipairs(GargoyleDB.newRaids) do
     if r.start > now then
       found[#found + 1] = { id = r.id, title = r.title, start = r.start, size = r.size, notes = r.notes or "",
-                            guild = guildById(r.guild) or { id = r.guild, name = "?" }, signups = {}, pending = true }
+                            guild = guildById(r.guild) or { id = r.guild, name = "?" }, signups = {}, pending = true,
+                            shared = r.shared == true }
     end
   end
   return found
@@ -259,7 +336,7 @@ end
 
 -- Record a new raid to send, in a guild you're an officer of. Returns nil and the raid's id
 -- (a text one until the website has it), or why it can't be made.
-function Raids.Make(guildId, title, start, size, notes)
+function Raids.Make(guildId, title, start, size, notes, shared)
   local guild = guildById(guildId)
   if not (guild and guild.officer) then return "Pick a guild you're an officer of." end
   title = ns.Cut(strtrim(title or ""), 80)
@@ -274,6 +351,7 @@ function Raids.Make(guildId, title, start, size, notes)
   GargoyleDB.newRaids[#GargoyleDB.newRaids + 1] = {
     id = id, guild = guild.id, title = title, start = start, size = size,
     notes = ns.Cut(strtrim(notes or ""), 1000), at = time(),
+    shared = (shared == true and Raids.CanShare(guild.id)) or nil, -- (open to the guild's coalition)
   }
   made[id] = true
   return nil, id
@@ -341,6 +419,30 @@ function Raids:OnLogin()
     end
   end
   GargoyleDB.newRaids = waiting
+  -- Notices written in game: answered ones are done with.
+  local notices = {}
+  for _, n in ipairs(GargoyleDB.newNotices) do
+    if type(n) == "table" and type(n.id) == "string" and type(n.text) == "string" then
+      local result = ns.sync.done[n.id]
+      if result == nil and (n.at or 0) > now - KEEP_DAYS * 86400 then
+        notices[#notices + 1] = n
+      elseif result and result ~= "saved" then
+        ns.say("your notice for the coalition wasn't posted: " .. (result == "full"
+          and "your guild has posted as many as it can for now (three at a time, one every 12 hours)." or "you need to be an officer of that guild."))
+      end
+    end
+  end
+  GargoyleDB.newNotices = notices
+  -- New notices since you last looked: one line in chat.
+  local newest, unseen = GargoyleDB.alerts.noticeSeen or 0, 0
+  for _, n in ipairs(Raids.Notices()) do
+    if n.id > (GargoyleDB.alerts.noticeSeen or 0) then unseen = unseen + 1 end
+    newest = math.max(newest, n.id)
+  end
+  if unseen > 0 then
+    ns.say(string.format("%d new %s from your guilds and their coalitions: see Coalition on the Raids tab.", unseen, unseen == 1 and "notice" or "notices"))
+  end
+  GargoyleDB.alerts.noticeSeen = newest
 end
 
 -- (The new-raid glow, reminders and calendar marks follow the feature being on or off.)
@@ -367,6 +469,7 @@ local ui = {}
 local selected, offset = nil, 0
 local picks = {} -- raid id -> { character, role } chosen in the dropdowns, not yet signed up
 local making = false -- the New raid form is open
+local noticing = false -- the Notices view (coalition guilds) is open
 local form = {} -- what's picked in it: guild, day (0 = today), hour, minute, size (nil: not set)
 
 local function classColor(class)
@@ -418,6 +521,7 @@ local function rosterText(raid)
       if s.status == "accepted" and s.role == role then
         if #names < NAMES_SHOWN then
           names[#names + 1] = classColor(s.class) .. plain(s.name) .. "|r" .. (s.spec and (" (" .. plain(s.spec) .. ")") or "")
+            .. (s.guild and (" |cff909090<" .. plain(s.guild) .. ">|r") or "")
         end
       end
     end
@@ -440,6 +544,7 @@ function Raids.Waiting()
   local parts = {}
   parts[#parts + 1] = count(#GargoyleDB.newRaids, "new raid", "new raids")
   parts[#parts + 1] = count(#GargoyleDB.outbox, "signup", "signups")
+  parts[#parts + 1] = count(#GargoyleDB.newNotices, "notice", "notices")
   if #parts > 0 then return table.concat(parts, ", ") end
 end
 
@@ -461,8 +566,62 @@ local function refreshForm(fromMenu)
   end
   ui.formGuild:SetEnabled(#Raids.OfficerGuilds() > 1)
   local guild = guildById(form.guild)
-  ui.formWhen:SetText(string.format("%s, your time  ·  %s%s", when(startOf(form.day, form.hour, form.minute)),
-    plain(guild and guild.name or ""), form.size and string.format("  ·  %d players", form.size) or ""))
+  local start = startOf(form.day, form.hour, form.minute)
+  local clash = Raids.Clash(form.guild, start)
+  ui.formWhen:SetText(string.format("%s, your time  ·  %s%s", when(start),
+    plain(guild and guild.name or ""), form.size and string.format("  ·  %d players", form.size) or "")
+    .. (clash and string.format("\n|cffffd100Heads up: %s raids %s (%s).|r", plain(clash.guild), when(clash.start),
+                                clash.title and plain(clash.title) or "a raid of their own") or ""))
+  local canShare = Raids.CanShare(form.guild)
+  ui.formShared:SetShown(canShare)
+  ui.formSharedLabel:SetShown(canShare)
+  ui.formShared:SetChecked(form.shared == true)
+end
+
+-- The Notices view, in place of a raid's details: the coalition, what was posted, and
+-- (for officers) a box to post one.
+local function refreshNotices()
+  local lines = {}
+  for _, guild in ipairs(ns.sync.guilds) do
+    if #(guild.coalition or {}) > 0 then
+      local names = {}
+      for _, s in ipairs(guild.coalition) do names[#names + 1] = plain(s.name) end
+      lines[#lines + 1] = string.format("|cffffd100%s|r's coalition: %s", plain(guild.name), table.concat(names, ", "))
+    end
+  end
+  lines[#lines + 1] = ""
+  local notices = Raids.Notices()
+  for i, n in ipairs(notices) do
+    if i > 6 then break end
+    lines[#lines + 1] = string.format("|cffffd100%s|r (%s), %s:\n%s\n", plain(n.author), plain(n.guild), ns.Ago(time() - n.at), plain(n.text))
+  end
+  if #notices == 0 then lines[#lines + 1] = "|cff909090No notices.|r" end
+  for _, n in ipairs(GargoyleDB.newNotices) do
+    lines[#lines + 1] = "|cff909090Waiting to sync:|r " .. plain(n.text)
+  end
+  ui.noticeText:SetText(table.concat(lines, "\n"))
+  local guild = Raids.NoticeGuild()
+  for _, w in ipairs({ ui.noticeBox, ui.noticePost, ui.noticeLabel }) do w:SetShown(guild ~= nil) end
+  -- The coalition's chat.
+  local chat = ns.CoalitionChat.List()[1]
+  local on = chat and ns.IsEnabled("coalition")
+  ui.chatText:SetShown(chat ~= nil)
+  ui.chatJoin:SetShown(on == true)
+  ui.chatWrite:SetShown(on == true and ns.CoalitionChat.Connected(chat))
+  if chat then
+    local joined = ns.CoalitionChat.Answer(chat)
+    ui.chatJoin:SetText(joined and "Leave chat" or "Join chat")
+    ui.chatText:SetText("Chat: " .. (not on and "turned off in Gargoyle's options" or ns.CoalitionChat.Connected(chat) and "|cff40c040joined|r (type /co)"
+      or joined and "joining..." or "not joined"))
+  end
+  if guild then ui.noticeLabel:SetText("A notice from " .. plain(guild.name) .. " for its coalition (up to 300 letters):") end
+end
+
+local function hasCoalition()
+  for _, guild in ipairs(ns.sync.guilds) do
+    if #(guild.coalition or {}) > 0 or #(guild.notices or {}) > 0 then return true end
+  end
+  return false
 end
 
 -- fromMenu: a dropdown changed, and it updates its own text.
@@ -474,13 +633,14 @@ function Raids:Refresh(fromMenu)
   if not selectedRaid(raids) then selected = raids[1] and raids[1].id end
   if ui.list:IsVisible() then ns.RaidAlerts.Seen(Raids.List()) end
   local manyGuilds = #ns.sync.guilds > 1
+  ui.noticesButton:SetShown(hasCoalition())
   for i, row in ipairs(ui.rows) do
     local raid = raids[i + offset]
     row.raid = raid
     row:SetShown(raid ~= nil)
     if raid then
       local counts = Raids.Counts(raid)
-      row.when:SetText(when(raid.start) .. (manyGuilds and ("  ·  " .. plain(raid.guild.name)) or ""))
+      row.when:SetText(when(raid.start) .. ((manyGuilds or raid.host) and ("  ·  " .. whose(raid)) or ""))
       row.title:SetText(((not raid.pending and ns.RaidAlerts.IsNew(raid)) and "|cff19ff19New|r  " or "") .. plain(raid.title))
       row.status:SetText(Raids.StatusText(raid))
       row.count:SetText(raid.pending and "" or string.format("%d%s coming", counts.accepted, raid.size and ("/" .. raid.size) or ""))
@@ -493,17 +653,25 @@ function Raids:Refresh(fromMenu)
   ui.newRaid:SetShown(#Raids.OfficerGuilds() > 0)
 
   ui.form:SetShown(making)
+  ui.noticesView:SetShown(noticing and not making)
   if making then
     ui.detail:Hide()
     refreshForm(fromMenu)
+    return
+  end
+  if noticing then
+    ui.detail:Hide()
+    refreshNotices()
     return
   end
   local raid = selectedRaid(raids)
   ui.detail:SetShown(raid ~= nil)
   if not raid then return end
   ui.title:SetText(plain(raid.title))
-  ui.when:SetText(string.format("%s  ·  %s%s", when(raid.start), plain(raid.guild.name),
-    raid.size and string.format("  ·  %d players", raid.size) or ""))
+  ui.when:SetText(string.format("%s  ·  %s%s%s", when(raid.start), whose(raid),
+    raid.size and string.format("  ·  %d players", raid.size) or "",
+    ((raid.shared and not raid.host) and "  ·  open to the coalition" or "")
+      .. ((raid.guestMax and (raid.shared or raid.host)) and string.format("  ·  %d coalition spots", raid.guestMax) or "")))
   ui.notes:SetText(raid.notes ~= "" and plain(raid.notes) or "|cff909090No notes.|r")
   ui.signup:SetShown(not raid.pending)
   ui.unmake:SetShown(raid.pending and Raids.CanUnmake(raid.id))
@@ -551,7 +719,7 @@ end
 
 -- Opens the window on a raid (the reminder's button, the calendar's marks).
 function Raids.Show(raidId)
-  making = false
+  making, noticing = false, false
   for i, raid in ipairs(Raids.Shown()) do
     if raid.id == raidId then
       selected = raidId
@@ -591,6 +759,7 @@ local function openForm()
   ui.formTitle:SetText("")
   ui.formNotes:SetText("")
   ui.formProblem:SetText("")
+  form.shared = false
   making = true
   Raids:Refresh()
   ui.formTitle:SetFocus()
@@ -605,7 +774,7 @@ end
 
 local function makeRaid()
   local problem, id = Raids.Make(form.guild, ui.formTitle:GetText(), startOf(form.day, form.hour, form.minute), form.size,
-    ui.formNotes:GetText())
+    ui.formNotes:GetText(), form.shared == true)
   if problem then
     ui.formProblem:SetText(problem)
     return
@@ -653,6 +822,58 @@ local function editBox(parent, width, letters)
   box:SetScript("OnEscapePressed", box.ClearFocus)
   box:SetScript("OnEnterPressed", box.ClearFocus)
   return box
+end
+
+local function createNotices(inset)
+  local f = CreateFrame("Frame", nil, inset)
+  f:SetPoint("TOPLEFT", 14, -12)
+  f:SetPoint("BOTTOMRIGHT", -14, 10)
+  f:Hide()
+  ui.noticesView = f
+  local heading = f:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+  heading:SetPoint("TOPLEFT")
+  heading:SetText("Coalition")
+  ui.chatText = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  ui.chatText:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -10)
+  ui.chatJoin = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  ui.chatJoin:SetSize(90, 20)
+  ui.chatJoin:SetPoint("TOPRIGHT", 0, -20)
+  ui.chatJoin:SetScript("OnClick", function()
+    local chat = ns.CoalitionChat.List()[1]
+    if not chat then return end
+    if ns.CoalitionChat.Answer(chat) then ns.CoalitionChat.Leave(chat) else ns.CoalitionChat.Join(chat) end
+    Raids:Refresh()
+  end)
+  ui.chatWrite = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  ui.chatWrite:SetSize(70, 20)
+  ui.chatWrite:SetPoint("RIGHT", ui.chatJoin, "LEFT", -4, 0)
+  ui.chatWrite:SetText("Write")
+  ui.chatWrite:SetScript("OnClick", function() ns.CoalitionChat.Write() end)
+  ui.noticeText = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  ui.noticeText:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -38)
+  ui.noticeText:SetPoint("RIGHT")
+  ui.noticeText:SetJustifyH("LEFT")
+  ui.noticeText:SetJustifyV("TOP")
+  ui.noticeText:SetHeight(302)
+  ui.noticePost = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  ui.noticePost:SetSize(110, 22)
+  ui.noticePost:SetPoint("BOTTOMRIGHT")
+  ui.noticePost:SetText("Post notice")
+  ui.noticeBox = editBox(f, 350, 300)
+  ui.noticeBox:SetPoint("BOTTOMLEFT", 6, 2)
+  ui.noticeLabel = f:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+  ui.noticeLabel:SetPoint("BOTTOMLEFT", 0, 28)
+  ui.noticePost:SetScript("OnClick", function()
+    local problem = Raids.PostNotice(ui.noticeBox:GetText())
+    if problem then
+      ns.say(problem)
+    else
+      ui.noticeBox:SetText("")
+      ui.noticeBox:ClearFocus()
+      ns.say("notice saved. With the Gargoyle app running, click Reload UI (or log out) to post it.")
+    end
+    Raids:Refresh()
+  end)
 end
 
 -- The New raid form, in place of a raid's details.
@@ -725,6 +946,14 @@ local function createForm(inset)
   cancel:SetPoint("LEFT", makeButton, "RIGHT", 8, 0)
   cancel:SetText("Cancel")
   cancel:SetScript("OnClick", closeForm)
+  -- Open to the coalition (only when the guild has some): their members see it and sign up.
+  ui.formShared = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+  ui.formShared:SetSize(24, 24)
+  ui.formShared:SetPoint("LEFT", cancel, "RIGHT", 14, 0)
+  ui.formShared:SetScript("OnClick", function(self) form.shared = self:GetChecked() and true or false end)
+  ui.formSharedLabel = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  ui.formSharedLabel:SetPoint("LEFT", ui.formShared, "RIGHT", 2, 0)
+  ui.formSharedLabel:SetText("Open to the coalition")
   ui.formProblem = f:CreateFontString(nil, "ARTWORK", "GameFontRedSmall")
   ui.formProblem:SetPoint("TOPLEFT", makeButton, "BOTTOMLEFT", 0, -8)
   ui.formProblem:SetPoint("RIGHT")
@@ -758,6 +987,15 @@ function Raids:CreatePanel(panel)
   ui.newRaid:SetScript("OnClick", openForm)
   ns.Tooltip(ui.newRaid, "New raid", "Make a raid for your guild (you're an officer). It goes to the website and your "
     .. "guild's Discord with the next sync.")
+  ui.noticesButton = CreateFrame("Button", nil, ui.list, "UIPanelButtonTemplate")
+  ui.noticesButton:SetSize(72, 20)
+  ui.noticesButton:SetPoint("RIGHT", ui.newRaid, "LEFT", -4, 0)
+  ui.noticesButton:SetText("Coalition")
+  ui.noticesButton:SetScript("OnClick", function()
+    noticing, making = not noticing, false
+    Raids:Refresh()
+  end)
+  ns.Tooltip(ui.noticesButton, "Coalition", "The guilds in your coalition, their chat, and the notices their officers posted.")
   ui.none = ui.list:CreateFontString(nil, "ARTWORK", "GameFontDisable")
   ui.none:SetPoint("TOPLEFT", 10, -32)
   ui.none:SetWidth(250)
@@ -788,7 +1026,7 @@ function Raids:CreatePanel(panel)
     row.title:SetWordWrap(false)
     row:SetScript("OnClick", function(self)
       selected = self.raid and self.raid.id
-      making = false
+      making, noticing = false, false
       Raids:Refresh()
     end)
     ui.rows[i] = row
@@ -803,6 +1041,7 @@ function Raids:CreatePanel(panel)
   d:SetPoint("BOTTOMRIGHT", -14, 10)
   ui.detail = d
   createForm(inset)
+  createNotices(inset)
   local function line(font, anchor, gap)
     local fs = d:CreateFontString(nil, "ARTWORK", font)
     if anchor then fs:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -gap) else fs:SetPoint("TOPLEFT") end

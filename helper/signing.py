@@ -28,12 +28,13 @@ MANIFEST = "addon-manifest.json"
 SIGNATURE = "addon-manifest.sig"
 # Each addon's own manifest and signature ("addon": Gargoyle, "tooltips": Gargoyle_Tooltips,
 # "collector": Gargoyle_Collector, "dungeons": Gargoyle_Dungeons, "loot": Gargoyle_Loot,
-# "fishing": Gargoyle_Fishing).
+# "fishing": Gargoyle_Fishing, "council": Gargoyle_Council).
 MANIFESTS = {"addon": (MANIFEST, SIGNATURE), "tooltips": ("tooltips-manifest.json", "tooltips-manifest.sig"),
              "collector": ("collector-manifest.json", "collector-manifest.sig"),
              "dungeons": ("dungeons-manifest.json", "dungeons-manifest.sig"),
              "loot": ("loot-manifest.json", "loot-manifest.sig"),
-             "fishing": ("fishing-manifest.json", "fishing-manifest.sig")}
+             "fishing": ("fishing-manifest.json", "fishing-manifest.sig"),
+             "council": ("council-manifest.json", "council-manifest.sig")}
 APP_MANIFEST = ("app-manifest.json", "app-manifest.sig")  # (the app's installer)
 TEXT = {".lua", ".toc", ".xml", ".txt", ".md"}
 

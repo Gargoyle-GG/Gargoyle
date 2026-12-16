@@ -16,6 +16,11 @@
 -- Dual spec: the game's two sets of talents are kept apart (entry.groups, see Save), each
 -- read only while it's active (the other set's talents too where the game shows them).
 -- Gargoyle only reads which set is active: it never switches sets, talents or gear.
+--
+-- Equipment sets (the game's Equipment Manager): only their names and the item in each slot are
+-- read, with three read-only functions (readSets). Gargoyle never puts a set on, saves, changes
+-- or deletes one, and never moves an item. Kept only for an app that passes them on
+-- (GargoyleSync.sends_gearsets).
 local _, ns = ...
 
 local Characters = {
@@ -36,7 +41,9 @@ local EVENTS = {
   CHARACTER_POINTS_CHANGED = "talents", PLAYER_TALENT_UPDATE = "talents", TRAIT_CONFIG_UPDATED = "talents",
   ACTIVE_TALENT_GROUP_CHANGED = "all", -- (dual spec: read once the switch has settled, see switched())
   SKILL_LINES_CHANGED = "skills",
+  EQUIPMENT_SETS_CHANGED = "sets", -- (a set made, changed or deleted in the Equipment Manager)
 }
+local MAX_SETS, SET_NAME = 10, 30
 -- The professions the website knows. A skill the game says can be unlearned counts too
 -- (that's every profession, in any language), so a new one from Forever isn't missed.
 local PROFESSIONS = {
@@ -145,6 +152,42 @@ local function readGear()
   return #gear > 0 and gear or nil, missing
 end
 
+-- The game's equipment sets: { { name =, items = { { slot =, item = }, ... } }, ... }, at most
+-- MAX_SETS, in the game's own order (by id), each with its slots 1-19 that hold an item (the
+-- game answers 0, 1 or -1 for a slot that's empty or left out of the set; slot 0, the ammo, is
+-- skipped). Sets without any item are left out. Only these three functions are used, all
+-- read-only. Nil (keep what was read before) when the game doesn't have them or one fails.
+local function readSets()
+  local api = C_EquipmentSet
+  if type(api) ~= "table" or type(api.GetEquipmentSetIDs) ~= "function"
+      or type(api.GetEquipmentSetInfo) ~= "function" or type(api.GetItemIDs) ~= "function" then return end
+  local ok, ids = pcall(api.GetEquipmentSetIDs)
+  if not ok or type(ids) ~= "table" then return end
+  local sorted = {}
+  for _, id in pairs(ids) do
+    if type(id) == "number" then sorted[#sorted + 1] = id end
+  end
+  table.sort(sorted)
+  local sets = {}
+  for _, id in ipairs(sorted) do
+    if #sets >= MAX_SETS then break end
+    local fine, name = pcall(api.GetEquipmentSetInfo, id)
+    local got, items = pcall(api.GetItemIDs, id)
+    if not (fine and got) then return end
+    if type(name) == "string" and name ~= "" and type(items) == "table" then
+      local kept = {}
+      for slot = 1, 19 do
+        local item = items[slot]
+        if type(item) == "number" and item > 1 and item == math.floor(item) then
+          kept[#kept + 1] = { slot = slot, item = item }
+        end
+      end
+      if #kept > 0 then sets[#sets + 1] = { name = ns.Cut(name, SET_NAME), items = kept } end
+    end
+  end
+  return sets
+end
+
 -- Professions with their level (all the website uses). Nil if a group of skills is folded
 -- away on the skills page, or none are shown yet, so the website keeps what it had.
 local function readSkills()
@@ -180,6 +223,7 @@ end
 -- { gear = true }). Each part is read on its own: one that fails is left out (and kept as it
 -- was) without stopping the rest. Also: whether an item's details weren't loaded yet, which
 -- set of talents is active (1 or 2), and the other set's talents when the game shows them.
+-- The game's equipment sets (part "sets") only for an app that passes them on.
 function Characters.Read(parts)
   local raceName, raceFile = UnitRace("player")
   local _, classFile = UnitClass("player")
@@ -206,6 +250,10 @@ function Characters.Read(parts)
   if not parts or parts.skills then
     local ok, skills = pcall(readSkills)
     character.skills = ok and skills or nil
+  end
+  if (not parts or parts.sets) and ns.sync and ns.sync.sendsGearsets then
+    local ok, sets = pcall(readSets)
+    if ok and sets then character.game_sets, character.game_sets_read = sets, true end
   end
   return character, missing, group, other
 end
@@ -272,6 +320,13 @@ function Characters.Save(parts)
   end
   character.groups = next(groups) and groups or nil
   if ns.sync and ns.sync.sendsSpecs then character.talent_group = group end
+  -- Equipment sets: game_sets_read says they were read (an empty list is lost on the way to the
+  -- app); not read this time, the last read stays. None at all for an app that doesn't pass them on.
+  if not (ns.sync and ns.sync.sendsGearsets) then
+    character.game_sets, character.game_sets_read = nil, nil
+  elseif not character.game_sets_read and entry.game_sets_read == true and type(entry.game_sets) == "table" then
+    character.game_sets, character.game_sets_read = entry.game_sets, true
+  end
   character.at = entry.at
   if not (entry.at and same(character, entry)) then
     character.at = at
@@ -372,6 +427,7 @@ end
 local function readSoon(part)
   if part == "all" then
     for _, p in ipairs(PARTS) do pending[p] = true end
+    pending.sets = true
   elseif part then
     pending[part] = true
   end
@@ -401,6 +457,7 @@ end
 
 local function switched()
   for _, p in ipairs(PARTS) do pending[p] = true end
+  pending.sets = true
   if not C_Timer then return end
   local token = { group = ns.ActiveTalentGroup(), waits = 0 }
   switch = token

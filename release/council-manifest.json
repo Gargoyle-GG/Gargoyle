@@ -1,0 +1,9 @@
+{
+ "files": {
+  "Gargoyle_Council/Council.lua": "ad89241288d2dfc360d68f37d0ee4440fafbd9c29e1be0105352cc29319a5f83",
+  "Gargoyle_Council/Gargoyle_Council.toc": "8b92d820c078d9564921f5a1c6158cb6416965435f9a994afd081d60f3fc8528",
+  "Gargoyle_Council/Panel.lua": "7f4c744f9163f64bf581b5028d63cd13874ab3477b79510ec9b1e45066216953"
+ },
+ "tag": "v1.11.0-addon1.2.0-tips1.0.11-col1.1.0-dun1.3.7-loot1.1.8-fish1.0.0-cncl1.0.0",
+ "version": "1.0.0"
+}
