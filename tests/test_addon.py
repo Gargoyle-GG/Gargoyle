@@ -105,8 +105,8 @@ local function fromTemplate(w, template)
   end
 end
 -- Dropdowns (the game's DropdownButton, Blizzard_Menu): a menu made by a function, of radio
--- choices, titles, dividers and buttons that open a menu of their own (submenus). w.menu is the
--- menu made, w.radios every radio in it and its submenus. The text shown is the chosen ones'
+-- choices, checkboxes, titles, dividers and buttons that open a menu of their own (submenus).
+-- w.menu is the menu made, w.radios every radio and checkbox in it and its submenus. The text shown is the chosen ones'
 -- (as the game's DropdownSelectionTextMixin: each chosen one, joined by ", "), or what
 -- SetSelectionText's function gives. SetScrollMode(height): a menu that scrolls past it.
 local function showChoice(w)
@@ -125,6 +125,12 @@ local function menuDescription(w, kind, text)
   local d = { kind = kind, text = text, items = {} }
   function d:CreateRadio(text, isSelected, setSelected, data)
     local r = { kind = "radio", text = text, isSelected = isSelected, setSelected = setSelected, data = data }
+    table.insert(self.items, r)
+    table.insert(w.radios, r)
+    return r
+  end
+  function d:CreateCheckbox(text, isSelected, setSelected, data) -- (picking one toggles it)
+    local r = { kind = "checkbox", text = text, isSelected = isSelected, setSelected = setSelected, data = data }
     table.insert(self.items, r)
     table.insert(w.radios, r)
     return r

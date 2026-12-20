@@ -7,14 +7,15 @@
 -- group with a list, all of it or just one (a dungeon, a faction, a profession, a set: sets by
 -- class); then, in one dungeon or raid, all its bosses or one. Below them, a search within
 -- what's picked, and filters: slot, type, usable by the character you play, up to its level,
--- and upgrades only. The list of items takes the whole width: each row shows the item, where it
--- comes from, its slot and type, its level, how much better it is for your Gargoyle character
--- (the core's Upgrades.lua) and a wishlist star (the wishlist is on the website too: the
--- Gargoyle app keeps them in step). Point at an item for the game's own tooltip (hold Shift to
--- compare it with what you wear); Ctrl-click tries it on in the game's dressing room,
--- Shift-click links it in your chat box, as in your bags. An item set can be tried on whole.
+-- upgrades only, and stats (ticked: items with all of them, the biggest total first). The list
+-- of items takes the whole width: each row shows the item, where it comes from, its slot and
+-- type, its level, how much better it is for your Gargoyle character (the core's Upgrades.lua)
+-- and a wishlist star (the wishlist is on the website too: the Gargoyle app keeps them in step).
+-- Point at an item for the game's own tooltip (hold Shift to compare it with what you wear);
+-- Ctrl-click tries it on in the game's dressing room, Shift-click links it in your chat box, as
+-- in your bags. An item set can be tried on whole.
 --
--- Its data (Data/Loot.lua) is ids, names, levels and where items come from; icons, tooltips and
+-- Its data (Data/Loot.lua) is ids, names, levels, stats and where items come from; icons, tooltips and
 -- the items' own names come from the game. It only shows things: the dressing room and the chat
 -- link are the game's own, and only when you click.
 local _, ns = ...
@@ -130,6 +131,28 @@ local function db()
   return GargoyleDB.loot
 end
 
+-- The stat checkboxes (the Stats dropdown): { short key, label, shown first }, most used first.
+-- Each item's s has its amounts of them. Ticked: only items with every ticked stat, the biggest
+-- total of them first.
+local STATS = ns.LOOT_STATS or {}
+local STAT_NAMES = {}
+for _, st in ipairs(STATS) do STAT_NAMES[st[1]] = st[2] end
+
+-- The ticked stats' keys, in the dropdown's order.
+local function tickedStats()
+  local ticked, out = db().stats or {}, {}
+  for _, st in ipairs(STATS) do
+    if ticked[st[1]] then out[#out + 1] = st[1] end
+  end
+  return out
+end
+
+local function statTotal(it, keys)
+  local total = 0
+  for _, k in ipairs(keys) do total = total + ((it.s and it.s[k]) or 0) end
+  return total
+end
+
 -- What's picked: the group's list entry (a place, a faction, a set...) and, in a place, the boss.
 local function picked()
   local s = db()
@@ -172,6 +195,12 @@ end
 -- What the tooltip adds: every place it comes from, and a recipe's reagents.
 local function tooltipLines(it)
   local lines = {}
+  local keys = tickedStats()
+  if #keys > 1 then -- (the ticked stats' total, that the list is sorted by)
+    local parts = {}
+    for _, k in ipairs(keys) do parts[#parts + 1] = string.format("%d %s", (it.s and it.s[k]) or 0, STAT_NAMES[k]) end
+    lines[1] = string.format("Ticked stats: %d (%s)", statTotal(it, keys), table.concat(parts, ", "))
+  end
   for i, s in ipairs(it.from or {}) do
     if i > 5 then
       lines[#lines + 1] = string.format("and %d more", #it.from - 5)
@@ -189,7 +218,7 @@ local function tooltipLines(it)
       if #reagents > 0 then lines[#lines + 1] = "  Needs: " .. table.concat(reagents, ", ") end
     end
   end
-  if #lines == 0 then lines[1] = "Where it comes from isn't known yet." end
+  if #(it.from or {}) == 0 then lines[#lines + 1] = "Where it comes from isn't known yet." end
   return lines
 end
 
@@ -278,6 +307,9 @@ local function passes(it, f)
   if f.usable and not usable(it, f.class, f.side) then return false end
   if f.myLevel and (it.level or 0) > f.level then return false end
   if f.ups and not Upgrades.Gain(it.id, f.character) then return false end
+  for _, k in ipairs(f.stats) do
+    if not (it.s and (it.s[k] or 0) > 0) then return false end
+  end
   return true
 end
 
@@ -328,10 +360,18 @@ local function build(f)
   local function add(ids, header)
     local first = #out + 1
     if header then out[first] = { header = header } end
+    local found = {}
     for _, id in ipairs(ids) do
       local it = byId[id]
-      if it and passes(it, f) then out[#out + 1] = { item = it } end
+      if it and passes(it, f) then found[#found + 1] = { item = it, n = #found + 1, total = statTotal(it, f.stats) } end
     end
+    if #f.stats > 0 then -- (stats ticked: the biggest total of them first, else as they were)
+      table.sort(found, function(a, b)
+        if a.total ~= b.total then return a.total > b.total end
+        return a.n < b.n
+      end)
+    end
+    for _, e in ipairs(found) do out[#out + 1] = { item = e.item } end
     if header and #out == first then out[first] = nil end -- (a header with nothing under it)
   end
   local cat, index = db().cat, db().index
@@ -393,7 +433,7 @@ local function filters()
   local s = db()
   return {
     words = words(ui.search and ui.search:GetText() or ""), slot = s.slot or "", type = s.type or "",
-    usable = s.usable == true, myLevel = s.myLevel == true, ups = s.ups == true,
+    usable = s.usable == true, myLevel = s.myLevel == true, ups = s.ups == true, stats = tickedStats(),
     class = class, side = side, level = level or 60, character = Upgrades.Chosen(),
   }
 end
@@ -476,7 +516,7 @@ function Loot:Refresh(fromMenu)
   for _ in ipairs(GargoyleDB.wishes) do wishes = wishes + 1 end
   local key = table.concat({ s.cat, tostring(s.index), tostring(s.boss), ui.search:GetText(), f.slot, f.type,
     tostring(f.usable), tostring(f.myLevel), tostring(f.ups), tostring(f.level), tostring(character and character.id),
-    Wishlist.Count(), wishes }, "\031")
+    Wishlist.Count(), wishes, table.concat(f.stats, ",") }, "\031")
   if key ~= listKey then -- (else it's the same list: scrolled, or an item's info came in)
     entries, listTitle = build(f)
     listKey = key
@@ -491,7 +531,10 @@ function Loot:Refresh(fromMenu)
   ui.openPlace:SetShown(PLACE_KINDS[s.cat] and g ~= nil and G.Journal ~= nil and G.Journal.Open ~= nil
     and G.IsEnabled("journal"))  -- (not when Dungeons is turned off)
   ui.tryOn:SetShown(s.cat == "set" and g ~= nil)
-  if not fromMenu then ui.who:GenerateMenu() end
+  if not fromMenu then
+    ui.who:GenerateMenu()
+    ui.stats:GenerateMenu()
+  end
   for key, box in pairs(ui.checks) do box:SetChecked(s[key] == true) end
   ui.status:SetText(status(character, entries, title))
 end
@@ -602,6 +645,46 @@ local function placeLabel()
   return g and g.name or ALL[db().cat]
 end
 
+-- The Stats dropdown: what it shows, and its menu (the common stats, the rest under "More
+-- stats", and when any is ticked a way to clear them). A tick keeps the menu open.
+local STATS_WIDTH = 150
+
+local function statsLabel()
+  local keys = tickedStats()
+  if #keys == 0 then return "Any stat" end
+  if #keys == 1 then return STAT_NAMES[keys[1]] end
+  if #keys == 2 then return STAT_NAMES[keys[1]] .. " + " .. STAT_NAMES[keys[2]] end
+  return string.format("%d stats ticked", #keys)
+end
+
+local function statsMenu(menu, root)
+  local function tick(key)
+    local ticked = db().stats or {}
+    ticked[key] = (not ticked[key]) or nil
+    db().stats = next(ticked) and ticked or nil
+    offset = 0
+    Loot:Refresh(menu)
+    return MenuResponse and MenuResponse.Refresh
+  end
+  local function isTicked(key) return (db().stats or {})[key] == true end
+  if #tickedStats() > 0 then
+    root:CreateButton("Clear ticked stats", function()
+      db().stats = nil
+      offset = 0
+      Loot:Refresh(menu)
+      -- (its text, once the menu has closed)
+      if C_Timer then C_Timer.After(0, function() menu:GenerateMenu() end) else menu:GenerateMenu() end
+    end)
+    root:CreateDivider()
+  end
+  local more
+  for _, st in ipairs(STATS) do
+    if not st[3] and not more then more = root:CreateButton("More stats") end
+    local list = st[3] and root or more
+    list:CreateCheckbox(st[2], isTicked, tick, st[1])
+  end
+end
+
 local function createTop(panel)
   ui.group = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
   ui.group:SetWidth(190)
@@ -676,6 +759,14 @@ local function createTop(panel)
     ui.checks[c[1]] = box
     x = x + c[3]
   end
+  -- The stats to look for, beside them (a dropdown of checkboxes: the row has no room for more).
+  ui.stats = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
+  ui.stats:SetWidth(STATS_WIDTH)
+  ui.stats:SetPoint("TOPLEFT", x + 4, -61)
+  ui.stats:SetDefaultText("Any stat")
+  ui.stats:SetSelectionText(statsLabel)
+  ui.stats:SetupMenu(statsMenu)
+  x = x + 4 + STATS_WIDTH
   -- What the list is, beside them.
   ui.title = text(panel, "GameFontNormal")
   ui.title:SetPoint("TOPLEFT", x + 10, -67)
@@ -813,6 +904,15 @@ function Loot:OnLogin()
   if type(s.boss) ~= "number" or not (g and g.bosses and g.bosses[s.boss]) then s.boss = nil end
   for _, key in ipairs({ "slot", "type" }) do
     if type(s[key]) ~= "string" then s[key] = nil end
+  end
+  if type(s.stats) == "table" then -- (only stats there still are)
+    local kept = {}
+    for key in pairs(s.stats) do
+      if STAT_NAMES[key] then kept[key] = true end
+    end
+    s.stats = next(kept) and kept or nil
+  else
+    s.stats = nil
   end
   here = currentPlace()
 end

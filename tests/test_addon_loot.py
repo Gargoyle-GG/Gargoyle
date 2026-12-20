@@ -13,20 +13,24 @@ from sync_file import sync_lua  # noqa: E402
 LOOT = """
 local _, ns = ...
 ns.LOOT_ITEMS = {
-  { id = 872, name = "Rockslicer", q = 3, slot = "two_hand", type = "axe", level = 20, ilvl = 25,
+  { id = 872, name = "Rockslicer", q = 3, slot = "two_hand", type = "axe", level = 20, ilvl = 25, s = { str = 10, sta = 6, crit = 14 },
     classes = { "warrior", "paladin", "shaman", "hunter" }, from = { { "drop", 1, "Rhahk'Zor", 20 } } },
-  { id = 5187, name = "Rhahk'Zor's Hammer", q = 2, slot = "two_hand", type = "mace", level = 15,
+  { id = 5187, name = "Rhahk'Zor's Hammer", q = 2, slot = "two_hand", type = "mace", level = 15, s = { str = 8, sta = 4 },
     from = { { "drop", 1, "Rhahk'Zor", 80 } } },
-  { id = 2041, name = "Tunic of Westfall", q = 2, slot = "chest", type = "leather", level = 18,
+  { id = 2041, name = "Tunic of Westfall", q = 2, slot = "chest", type = "leather", level = 18, s = { agi = 6, sta = 8 },
     from = { { "quest", "The Defias Brotherhood", 1, "Alliance" } } },
   { id = 10399, name = "Blackened Defias Armor", q = 3, slot = "chest", type = "leather", level = 20, set = "Defias Leather",
+    s = { agi = 12, sta = 4, hit = 10 },
     from = { { "drop", 1, "Edwin VanCleef" } } },
   { id = 6087, name = "Chausses of Westfall", q = 2, slot = "legs", type = "mail", level = 22, side = "Horde",
     from = { { "craft", "Leatherworking", 120, "Trainer", { { 2318, 4 } } } } },
-  { id = 1156, name = "Lavishly Jeweled Ring", q = 3, slot = "finger", level = 18, new = true,
+  { id = 1156, name = "Lavishly Jeweled Ring", q = 3, slot = "finger", level = 18, new = true, s = { sta = 5, int = 5 },
     from = { { "vendor", "Lisbeth Schneider", "Stormwind City", "Alliance", "Stormwind", "Honored" } } },
-  { id = 6392, name = "Belt of Arugal", q = 3, slot = "waist", type = "cloth", level = 62, classes = { "mage", "priest", "warlock" } },
+  { id = 6392, name = "Belt of Arugal", q = 3, slot = "waist", type = "cloth", level = 62, classes = { "mage", "priest", "warlock" },
+    s = { int = 10, sp = 15, sta = 3 } },
 }
+ns.LOOT_STATS = { { "sta", "Stamina", true }, { "str", "Strength", true }, { "agi", "Agility", true },
+  { "int", "Intellect", true }, { "sp", "Spell damage", true }, { "crit", "Crit", true }, { "hit", "Hit", false } }
 ns.LOOT_PLACES = {
   { id = 36, name = "Deadmines", bosses = { { name = "Rhahk'Zor", items = { 872, 5187 } }, { name = "Edwin VanCleef", items = { 10399 } } } },
   { id = 249, name = "Onyxia's Lair", raid = true, when = "Opens December 9", bosses = { { name = "Onyxia", items = { 6392, 872 } } } },
@@ -97,8 +101,8 @@ def radios(description):
 
 def sources(game):
     """The dropdowns along the top that pick where items come from (the group, its list, the
-    boss), as shown: the ones before the filters (slot, type) and whose upgrades."""
-    return game.dropdowns()[:-3]
+    boss), as shown: the ones before the filters (slot, type), whose upgrades and the stats."""
+    return game.dropdowns()[:-4]
 
 
 def buttons(game):
@@ -268,6 +272,93 @@ def test_search_and_filters():
     assert names(game) == ["Blackened Defias Armor"]
 
 
+def shown_in_order(game):
+    """The item rows shown, top to bottom."""
+    return [re.sub(r"\|c[0-9a-fA-F]{8}", "", w.name.text).split("|r")[0] for w in game.fake.widgets.values()
+            if w.kind == "Button" and w.IsVisible(w) and w.star and w.star.IsVisible(w.star)]
+
+
+def stats_menu(game):
+    """The Stats dropdown (the one whose menu has checkboxes), its menu made as when it's opened."""
+    for w in game.fake.widgets.values():
+        if w.kind == "DropdownButton" and w.IsVisible(w):
+            w.GenerateMenu(w)
+            if any(r.kind == "checkbox" for r in w.radios.values()):
+                return w
+
+
+def tick(game, label):
+    """Tick (or untick) a stat in the Stats dropdown."""
+    w = stats_menu(game)
+    box = next(r for r in w.radios.values() if r.kind == "checkbox" and r.text == label)
+    box.setSelected(box.data)
+    w.GenerateMenu(w)
+
+
+def test_stat_checkboxes():
+    game = loot_game()
+    before = shown_in_order(game)
+    w = stats_menu(game)
+    assert w.text == "Any stat"
+    # The common stats in the menu, the rest under "More stats"; nothing to clear yet.
+    assert [(i.kind, i.text) for i in items(w.menu)] == [
+        ("checkbox", "Stamina"), ("checkbox", "Strength"), ("checkbox", "Agility"), ("checkbox", "Intellect"),
+        ("checkbox", "Spell damage"), ("checkbox", "Crit"), ("button", "More stats")]
+    assert [i.text for i in items(items(w.menu)[-1])] == ["Hit"]
+    # One stat: only items with it, the most of it first (the same amount: as they were).
+    tick(game, "Stamina")
+    assert shown_in_order(game) == ["Tunic of Westfall", "Rockslicer", "Lavishly Jeweled Ring", "Rhahk'Zor's Hammer",
+                                    "Blackened Defias Armor", "Belt of Arugal"]
+    assert stats_menu(game).text == "Stamina" and dict(game.db.loot.stats) == {"sta": True}
+    # Two: items with both, the biggest total of them first.
+    tick(game, "Strength")
+    assert shown_in_order(game) == ["Rockslicer", "Rhahk'Zor's Hammer"] and stats_menu(game).text == "Stamina + Strength"
+    tick(game, "Strength")  # (unticked)
+    tick(game, "Agility")
+    assert shown_in_order(game) == ["Blackened Defias Armor", "Tunic of Westfall"]  # (16 and 14)
+    # A third, from "More stats": the total in the tooltip.
+    tick(game, "Hit")
+    assert shown_in_order(game) == ["Blackened Defias Armor"] and stats_menu(game).text == "3 stats ticked"
+    row = rows(game)["Blackened Defias Armor"]
+    row.scripts.OnEnter(row)
+    assert "Ticked stats: 26 (4 Stamina, 12 Agility, 10 Hit)" in list(game.lua.globals().GameTooltip.lines.values())
+    # With the other filters and the search.
+    tick(game, "Hit")
+    tick(game, "Agility")
+    search(game, "westfall")
+    assert shown_in_order(game) == ["Tunic of Westfall"]  # (the Chausses have no Stamina)
+    search(game, "")
+    game.choose("Finger")
+    assert shown_in_order(game) == ["Lavishly Jeweled Ring"]
+    game.choose_in("Finger", "Any slot")
+    # Within a group: sorted under each header (Onyxia: the axe's 6 Stamina before the belt's 3).
+    game.choose_in("Everything", "Raids")
+    assert shown_in_order(game) == ["Rockslicer", "Belt of Arugal"] and "Onyxia's Lair  ·  Onyxia" in game.texts()
+    game.choose_in("Raids", "Everything")
+    # Clear: in the menu once any is ticked; then the list as it was.
+    w = stats_menu(game)
+    clear = items(w.menu)[0]
+    assert (clear.kind, clear.text) == ("button", "Clear ticked stats") and items(w.menu)[1].kind == "divider"
+    clear.callback()
+    game.lua.execute("for _, fn in ipairs(fake.timers) do fn() end; fake.timers = {}")
+    assert game.db.loot.stats is None and w.text == "Any stat" and shown_in_order(game) == before
+    assert len(before) == 7
+
+
+def test_saved_stats_only_ones_there_still_are():
+    game = Game(sync_lua(JOURNAL_API, {}), "GargoyleDB = { loot = { stats = { str = true, gone = true } } }", journal=JOURNAL,
+                loot=True, loot_data=LOOT, before=ITEMS)
+    game.slash()
+    game.click("Loot")
+    assert dict(game.db.loot.stats) == {"str": True} and stats_menu(game).text == "Strength"
+    assert shown_in_order(game) == ["Rockslicer", "Rhahk'Zor's Hammer"]
+    game = Game(sync_lua(JOURNAL_API, {}), "GargoyleDB = { loot = { stats = 'sta' } }", journal=JOURNAL,
+                loot=True, loot_data=LOOT, before=ITEMS)
+    game.slash()
+    game.click("Loot")
+    assert game.db.loot.stats is None and len(shown_in_order(game)) == 7
+
+
 def test_stars_clicks_and_tooltips():
     game = loot_game(api=WISH_API)
     game.choose_in("Everything", "Wishlist (1)")
@@ -341,6 +432,11 @@ def test_the_real_loot_data():
     every = list(ns.LOOT_ITEMS.values())
     ids = {it.id for it in every}
     assert len(every) > 2000 and len(ids) == len(every)
+    # (the stat checkboxes: their stats, and most items have some)
+    keys = [st[1] for st in ns.LOOT_STATS.values()]
+    assert keys[:3] == ["sta", "str", "agi"] and len(set(keys)) == len(keys)
+    assert sum(1 for it in every if it.s) > len(every) / 2
+    assert all(k in keys and v > 0 for it in every if it.s for k, v in it.s.items())
     data = PROJECT / "data" / "items.json"  # (the website's: not in the addon's own repository)
     if data.exists():
         speculative = {int(i["id"]) for i in json.loads(data.read_text(encoding="utf-8"))["items"] if i.get("speculative")}
