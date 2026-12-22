@@ -26,6 +26,18 @@ from sync import Syncer, safe_site  # noqa: E402
 lupa = pytest.importorskip("lupa")
 from lupa import lua51  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def windows_kind_of_app(monkeypatch):
+    """These tests are about Windows' app wherever they run (the Mac's own: test_helper_mac.py),
+    and never use a Mac's real Keychain."""
+    import mac
+    monkeypatch.setattr(addon_install, "APP", ("app", ".exe"))
+    if mac.MAC:
+        from cryptography.fernet import Fernet
+        monkeypatch.setattr(mac, "MAC", False)
+        monkeypatch.setattr(mac, "_key", Fernet.generate_key().decode())
+
 HOSTILE = [
     '"]] os.exit() --', '\\" .. pwned() .. "', "line\nbreak", "tab\tand\rreturn", "nul\0byte", "\x1b[31m\x7f",
     "\\", '\\"', "]]", "[==[", "--[[", "ünïcødé ✓ 漢字", "|cffff0000|Hitem:1|h[x]|h|r", "\ud800 lone surrogate",
@@ -728,6 +740,7 @@ def test_the_window_with_a_link_it_cant_look_through(tmp_path, game_folder, monk
     tk = pytest.importorskip("tkinter")
     _winapi = pytest.importorskip("_winapi")
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # (Macs)
     monkeypatch.setenv("GARGOYLE_SITE", "https://gargoyle.gg")
     import gargoyle_app
     monkeypatch.setattr(gargoyle_app.App, "start_tray", lambda self: None)
@@ -1056,9 +1069,7 @@ def test_finding_game_folders_without_the_addon(tmp_path):
 # ---- Starting with Windows ----
 
 def test_starting_with_windows(monkeypatch):
-    if not startup.available():
-        pytest.skip("Windows only")
-    import winreg
+    winreg = pytest.importorskip("winreg")
     monkeypatch.setattr(startup, "RUN_KEY", r"Software\GargoyleTests\Run")
     try:
         assert not startup.enabled()
@@ -1177,6 +1188,7 @@ def test_the_window_shows_the_last_sync_when_the_app_starts(tmp_path, game_folde
 def test_the_window(tmp_path, game_folder, monkeypatch):
     tk = pytest.importorskip("tkinter")
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # (Macs)
     monkeypatch.setenv("GARGOYLE_SITE", "https://gargoyle.gg")
     import gargoyle_app
     monkeypatch.setattr(gargoyle_app.App, "start_tray", lambda self: None)

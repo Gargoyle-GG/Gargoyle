@@ -13,13 +13,13 @@ How releases are protected:
   repository's release workflow, the release's tag and commit, and one of GitHub's own
   machines. You can check any download yourself with the
   [GitHub CLI](https://cli.github.com/):
-  `gh attestation verify GargoyleSetup.exe -R Gargoyle-GG/Gargoyle`
+  `gh attestation verify GargoyleSetup.exe -R Gargoyle-GG/Gargoyle` (or `Gargoyle.dmg`)
 - The app only installs an addon update if every file matches a manifest signed with
   Gargoyle's release key ([signing.py](helper/signing.py)). That key is kept offline, never on
   GitHub, so even someone who got into GitHub couldn't push an addon update to players.
 - The app runs only one thing it downloads: a new version's installer, when you click
   **Update now**, and only if it's exactly the installer GitHub built for that release, as
   signed with the same release key after the build (its size and SHA-256 in
-  `release/app-manifest.json`). Unsigned, it shows the download instead. The installer is only
+  `release/app-manifest.json`, or `mac-manifest.json` for the Mac app). Unsigned, it shows the download instead. The installer is only
   signed once its build provenance checks out: built by the release workflow, from exactly
   the commit that was tagged, on GitHub's own machines.

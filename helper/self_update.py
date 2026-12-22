@@ -6,6 +6,9 @@ installer's size and SHA-256 are signed into app-manifest.json in the public rep
 (tools/publish_public.py --sign-app; signing.py). Until then the app offers the release's
 download page, as it always did.
 
+On a Mac it's the same with the disk image (Gargoyle.dmg, signed in mac-manifest.json): the new
+Gargoyle.app is taken out of it and swapped in once this app has closed (mac.py).
+
 The installer runs quietly. It closes this app, puts the new version in its place and opens
 it again (installer.iss: /fromapp=1 also leaves the app's own settings, like starting with
 Windows and Damage tooltips, as they are).
@@ -16,10 +19,11 @@ import tempfile
 from pathlib import Path
 
 import addon_install
+import mac
 
 MAX_INSTALLER = 150 * 1024 * 1024
 ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/fromapp=1"]
-FOLDER = "GargoyleUpdate"  # (in Windows' temp folder)
+FOLDER = "GargoyleUpdate"  # (in the temp folder)
 
 
 def installer(versions, current):
@@ -43,14 +47,14 @@ def save(data, app, temp=None):
     folder = Path(temp or tempfile.gettempdir()) / FOLDER
     folder.mkdir(parents=True, exist_ok=True)
     clear(temp)
-    path = folder / f"GargoyleSetup-{app['version']}.exe"
+    path = folder / f"GargoyleSetup-{app['version']}{Path(app['file']).suffix}"
     path.write_bytes(data)
     return path
 
 
 def clear(temp=None):
     """Installers left from earlier updates."""
-    for old in (Path(temp or tempfile.gettempdir()) / FOLDER).glob("GargoyleSetup-*.exe"):
+    for old in (Path(temp or tempfile.gettempdir()) / FOLDER).glob("GargoyleSetup-*"):
         try:
             old.unlink()
         except OSError:
@@ -58,6 +62,11 @@ def clear(temp=None):
 
 
 def run(path, launch=None):
-    """Starts the installer on its own (it outlives this app, which it closes)."""
+    """Starts the installer on its own (it outlives this app). Returns whether the app has to
+    close itself now: Windows' installer closes it, the Mac's swap waits for it."""
+    if mac.MAC:
+        mac.install(path, launch)
+        return True
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     (launch or subprocess.Popen)([str(path), *ARGS], close_fds=True, creationflags=flags)
+    return False

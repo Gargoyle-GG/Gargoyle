@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
@@ -42,6 +43,9 @@ OPTIONAL = {DUNGEONS, LOOT, FISHING, COUNCIL, TOOLTIPS, COLLECTOR}  # (the ones 
 TICKED = (("dungeons", "Dungeons", True), ("loot", "Loot", True), ("fishing", "Fishing", False),
           ("council", "Council", False),
           ("tooltips", "Damage tooltips", False))
+# The app's own entry in versions.json, and what its installer is: a setup program on Windows, a
+# disk image on a Mac.
+APP = ("mac", ".dmg") if sys.platform == "darwin" else ("app", ".exe")
 MAX_DOWNLOAD = 10 * 1024 * 1024
 MAX_UNPACKED = 20 * 1024 * 1024
 MAX_FILES = 500
@@ -195,9 +199,9 @@ def offer(versions, key="addon"):
 
 
 def app_installer(versions):
-    """The app's installer in the latest release ({version, file, size, sha256, tag, url}),
+    """The app's installer (for this kind of computer) in the latest release ({version, file, size, sha256, tag, url}),
     checked, or None."""
-    return _file(versions, "app", (".exe",))
+    return _file(versions, *APP)
 
 
 def app_update(versions, current):
@@ -208,7 +212,7 @@ def app_update(versions, current):
 
 def app_download(versions):
     """The new app's installer, or None (then the releases page)."""
-    app = _file(versions, "app", (".exe",))
+    app = app_installer(versions)
     return app["url"] if app else None
 
 

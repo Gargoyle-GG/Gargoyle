@@ -13,7 +13,7 @@ any checkout gives the same bytes), so anyone can check a release's manifest aga
 public code at its tag.
 
 The app's installer is only built by GitHub, so it's signed after the build: its size and
-SHA-256 go into app-manifest.json (tools/publish_public.py --sign-app), kept in the public
+SHA-256 go into app-manifest.json (the Mac's into mac-manifest.json; tools/publish_public.py --sign-app), kept in the public
 repo's release/ folder. The app's "Update now" runs a downloaded installer only if it's the
 one signed there (self_update.py).
 """
@@ -35,7 +35,8 @@ MANIFESTS = {"addon": (MANIFEST, SIGNATURE), "tooltips": ("tooltips-manifest.jso
              "loot": ("loot-manifest.json", "loot-manifest.sig"),
              "fishing": ("fishing-manifest.json", "fishing-manifest.sig"),
              "council": ("council-manifest.json", "council-manifest.sig")}
-APP_MANIFEST = ("app-manifest.json", "app-manifest.sig")  # (the app's installer)
+# The app's installers, by their key in versions.json: Windows' and the Mac's disk image.
+APP_MANIFESTS = {"app": ("app-manifest.json", "app-manifest.sig"), "mac": ("mac-manifest.json", "mac-manifest.sig")}
 TEXT = {".lua", ".toc", ".xml", ".txt", ".md"}
 
 

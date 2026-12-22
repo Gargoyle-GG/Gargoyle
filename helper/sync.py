@@ -17,6 +17,7 @@ It only ever touches the Gargoyle addons' saved data (read only), the Gargoyle_S
 """
 import json
 import os
+import platform
 import random
 import re
 import threading
@@ -48,6 +49,13 @@ MAX_SAVED_BYTES = 20 * 1024 * 1024  # (lua_io's limit too; checked before the fi
 
 class Unlinked(Exception):
     """The website no longer accepts this app's token (unlinked on the website)."""
+
+
+def computer_name():
+    """What this computer is listed as on the website's Account page."""
+    if sys.platform == "darwin":
+        return platform.node().split(".")[0] or "Mac"  # ("Alexs-MacBook.local")
+    return os.environ.get("COMPUTERNAME") or "PC"
 
 
 def safe_site(url):
@@ -97,7 +105,7 @@ class Syncer:
         """{"user_code", "verify_url", "device_code", "interval", "expires_in"}. The page to
         open is always the website's own /link, where you paste the code (it's never put in
         the address: see app_api.py)."""
-        answer = self._call("POST", "/api/app/link", json={"name": (pc_name or os.environ.get("COMPUTERNAME") or "PC")[:60]})
+        answer = self._call("POST", "/api/app/link", json={"name": (pc_name or computer_name())[:60]})
         code = answer.get("user_code") if isinstance(answer, dict) else None
         if not isinstance(code, str) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}", code) \
                 or not isinstance(answer.get("device_code"), str):
@@ -134,7 +142,7 @@ class Syncer:
         """The signed manifest of the release's app installer (self_update.py), checked
         against the release key and the installer `app` (addon_install.app_installer).
         SignatureError if it isn't signed (yet) or is another installer's."""
-        manifest, signature_file = signing.APP_MANIFEST
+        manifest, signature_file = signing.APP_MANIFESTS[addon_install.APP[0]]
         # The release's own copy first: the public repo's (all apps up to 1.7.1 read only that)
         # comes through a cache that can hand out the last release's for a few minutes.
         try:

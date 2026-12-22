@@ -9,6 +9,7 @@ records in the registry); nothing of the game's own is read.
 import os
 import re
 import string
+import sys
 from pathlib import Path
 
 VERSION_FOLDER = re.compile(r"^_\w+_$")
@@ -16,6 +17,10 @@ RELEASE_FOLDER = "_forever_"  # WoW Forever's (from its launch, 4 November 2026)
 COMMON = ["Program Files (x86)/World of Warcraft", "Program Files/World of Warcraft", "World of Warcraft",
           "Games/World of Warcraft", "Warcraft/World of Warcraft", "Blizzard/World of Warcraft",
           "Battle.net/World of Warcraft"]
+
+
+MAC = ["/Applications/World of Warcraft", "~/Applications/World of Warcraft", "/Applications/Games/World of Warcraft",
+       "~/Games/World of Warcraft"]
 
 
 def _registry_installs():
@@ -49,11 +54,12 @@ def _drives():
 
 
 def _candidates():
+    if sys.platform == "darwin":
+        return [Path(place).expanduser() for place in MAC]
     roots = _registry_installs()
     drives = _drives()
     for drive in drives:
         roots += [Path(drive) / c for c in COMMON]
-    roots.append(Path.home() / "Applications" / "World of Warcraft")  # (macOS)
     return roots
 
 

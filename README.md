@@ -68,7 +68,8 @@ site for WoW Forever. Free, like everything on Gargoyle.
 - **The app** (`helper/`) carries things between the game and the website, because addons
   can't go online. It also installs the addons and keeps them up to date.
 
-**Download:** [the latest release](../../releases/latest) (`GargoyleSetup.exe`), or from
+**Download:** [the latest release](../../releases/latest) (`GargoyleSetup.exe` for Windows,
+`Gargoyle.dmg` for Macs with Apple's own chips, M1 or later), or from
 [gargoyle.gg/addon](https://gargoyle.gg/addon). Every release is built by GitHub from the code
 in this repository ([how](.github/workflows/release.yml)), so what you download is exactly
 what you can read here.
@@ -102,9 +103,10 @@ what you can read here.
   for you. The addon only shows things and records your own clicks.
 - It talks to `gargoyle.gg` (your raids and signups) and to GitHub (updates), nothing else.
   The update checks can be switched off in its Addons tab. Your account link is a token stored
-  encrypted with Windows' own per-user protection.
-- It runs in the tray when you close its window, and only starts with Windows if you turn
-  that on.
+  encrypted with Windows' own per-user protection, or on a Mac with a key kept in your login
+  Keychain.
+- It runs in the tray (on a Mac, in the Dock) when you close its window, and only starts with
+  Windows, or when you log in to your Mac, if you turn that on.
 
 ## Uninstalling
 
@@ -112,6 +114,11 @@ Windows' **Settings > Apps** (or Control Panel's Programs and Features): pick **
 Uninstall. It asks whether to also remove the app's settings (`%APPDATA%\Gargoyle`). The addons
 are folders in the game's `Interface\AddOns` (`Gargoyle`, `Gargoyle_Tooltips`,
 `Gargoyle_Collector` and `Gargoyle_Sync`): delete them to remove them from the game.
+
+On a Mac: turn off **Open Gargoyle when you log in** in its Settings if you turned it on, quit
+it, and drag Gargoyle from Applications to the Trash. Its settings are in
+`~/Library/Application Support/Gargoyle`, and the key its account link is encrypted with is
+"Gargoyle app" in Keychain Access.
 
 ## Privacy
 
@@ -138,6 +145,10 @@ release key, as above).
   if they are later, every change from outside the team is reviewed first.
 - Privacy: see [Privacy](#privacy) above.
 
+The Mac app isn't signed by a registered Apple developer, so macOS stops it the first time it's
+opened: open **System Settings > Privacy & Security** and choose **Open Anyway**. To check a
+download first: `gh attestation verify Gargoyle.dmg -R Gargoyle-GG/Gargoyle`.
+
 ## Building it yourself
 
 Needs Python 3.12 and [Inno Setup 6](https://jrsoftware.org/isinfo.php) on Windows.
@@ -147,6 +158,9 @@ python -m pip install -r requirements-build.txt
 python -m pytest tests
 python helper/build.py
 ```
+
+On a Mac, with Python 3.12: `python -m pip install -r requirements-mac.txt`, then
+`python helper/build.py --mac` makes `dist/Gargoyle.dmg`.
 
 The installer, the addon zip and `versions.json` end up in `dist/`. To run the app from the
 code instead: `python helper/gargoyle_app.py`.

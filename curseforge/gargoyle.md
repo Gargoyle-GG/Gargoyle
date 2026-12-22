@@ -27,7 +27,7 @@ Options > AddOns > Gargoyle.
 ## The Gargoyle app
 
 Addons can't go online, so your raids, characters, upgrades and wishlist come and go through the free
-**Gargoyle app** for Windows. It also installs and updates the Gargoyle addons for you. Get it at
+**Gargoyle app** for Windows and Mac. It also installs and updates the Gargoyle addons for you. Get it at
 [gargoyle.gg/addon](https://gargoyle.gg/addon).
 
 ## Safe to use

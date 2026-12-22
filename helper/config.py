@@ -2,7 +2,9 @@
 the account token, and which in-game signups were already sent (and what the website said).
 
 The token is encrypted with Windows' own per-user protection (DPAPI), so another account
-on the PC, or a copy of the file, can't use it. (Off Windows it's stored as it is.)
+on the PC, or a copy of the file, can't use it. On a Mac the settings are in
+~/Library/Application Support/Gargoyle, and the token is encrypted with a key kept in the
+login Keychain (mac.py). (Anywhere else it's stored as it is.)
 """
 import base64
 import json
@@ -15,6 +17,8 @@ SITE = "https://gargoyle.gg"
 
 
 def folder():
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Gargoyle"
     base = os.environ.get("APPDATA") or str(Path.home() / ".config")
     return Path(base) / "Gargoyle"
 
@@ -43,6 +47,8 @@ if sys.platform == "win32":
 
     def unprotect(data):
         return _call(ctypes.windll.crypt32.CryptUnprotectData, data)
+elif sys.platform == "darwin":
+    from mac import protect, unprotect
 else:
     def protect(data):
         return data

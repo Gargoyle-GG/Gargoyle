@@ -12,6 +12,13 @@ The app is packaged with PyInstaller as a folder with GargoyleApp.exe in it (a s
 exe is slower to start and more often mistaken for malware by antivirus programs), then
 turned into GargoyleSetup.exe by Inno Setup 6 (helper/installer.iss).
 
+The Mac app is built on a Mac, on its own, and handed to the release's build:
+
+    python helper/build.py --mac                                 (Gargoyle.app, in Gargoyle.dmg)
+    python helper/build.py --tag v... --dmg mac/Gargoyle.dmg     (everything, with that one)
+
+A release can go out without it (if building it didn't work): versions.json then has no "mac".
+
 A release also needs each addon's manifest and signature in release/ (addon-manifest.json
 and .sig, tooltips-manifest.json and .sig, collector-manifest.json and .sig), made and signed with Gargoyle's release key
 before the release is tagged (helper/signing.py). The build stops unless each manifest is
@@ -22,10 +29,12 @@ import argparse
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -39,6 +48,7 @@ OUT = ROOT / "dist"
 WORK = ROOT / "build"
 ADDON_ZIP = "Gargoyle-addon.zip"
 SETUP = "GargoyleSetup.exe"
+DMG = "Gargoyle.dmg"
 # The addons in a release: versions.json's key for each, its folder, and its zip.
 ADDONS = {"addon": ("Gargoyle", ADDON_ZIP), "tooltips": ("Gargoyle_Tooltips", "Gargoyle_Tooltips-addon.zip"),
           "collector": ("Gargoyle_Collector", "Gargoyle_Collector-addon.zip"),
@@ -171,11 +181,64 @@ def build_app(out=OUT):
     return target
 
 
+def build_mac(out=OUT):
+    """Gargoyle.app (for Apple's own chips) in a disk image, with a link to Applications to drag it
+    to. Needs a Mac. It's signed "ad hoc": enough for macOS to run it, but not by a
+    registered Apple developer, so macOS asks before opening it the first time."""
+    if sys.platform != "darwin":
+        sys.exit("The Mac app can only be built on a Mac (GitHub's do it: .github/workflows/release.yml).")
+    version = app_version()
+    shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--onedir",
+                    "--name", "Gargoyle", "--distpath", str(WORK / "dist"), "--workpath", str(WORK / "work"),
+                    "--specpath", str(WORK), "--paths", str(HELPER),
+                    "--icon", str(HELPER / "assets" / "gargoyle.icns"),
+                    "--osx-bundle-identifier", "gg.gargoyle.app",
+                    "--add-data", f"{HELPER / 'assets'}:assets",
+                    str(HELPER / "gargoyle_app.py")], check=True)
+    app = WORK / "dist" / "Gargoyle.app"
+    # Its version, as Finder shows it. (The signature covers this file, so it's signed again.)
+    info = app / "Contents" / "Info.plist"
+    details = plistlib.loads(info.read_bytes())
+    details.update(CFBundleShortVersionString=version, CFBundleVersion=version)
+    info.write_bytes(plistlib.dumps(details))
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+    # Does it open? (With an empty home folder, so nobody's own settings are touched.)
+    home = WORK / "home"
+    home.mkdir()
+    said = subprocess.run([str(app / "Contents" / "MacOS" / "Gargoyle"), "--check"], capture_output=True, text=True,
+                          timeout=120, env={**os.environ, "HOME": str(home)})
+    if "Gargoyle opens" not in said.stdout:
+        sys.exit(f"The Mac app was built, but doesn't open:\n{said.stdout}\n{said.stderr}")
+    folder = WORK / "dmg"
+    folder.mkdir()
+    shutil.copytree(app, folder / "Gargoyle.app", symlinks=True)
+    (folder / "Applications").symlink_to("/Applications")
+    target = out / DMG
+    for attempt in range(3):  # (macOS sometimes says a new image is busy)
+        if subprocess.run(["hdiutil", "create", "-volname", "Gargoyle", "-srcfolder", str(folder), "-ov",
+                           "-format", "UDZO", str(target)]).returncode == 0:
+            break
+        time.sleep(5)
+    else:
+        sys.exit("The disk image couldn't be made.")
+    print(f"{target.name}: {target.stat().st_size // 1024} KB")
+    return target
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tag", help="the release's tag (normally made from the app's and addon's versions)")
     parser.add_argument("--addon", action="store_true", help="only zip the addon")
+    parser.add_argument("--mac", action="store_true", help="only build the Mac app (on a Mac)")
+    parser.add_argument("--dmg", help="the Mac app's disk image, built before, to put in the release (if it's there)")
     args = parser.parse_args()
+    if args.mac:
+        build_mac()
+        return
     shutil.rmtree(OUT, ignore_errors=True)
     zips = {key: build_addon(key=key) for key in ADDONS}
     if args.addon:
@@ -190,6 +253,10 @@ def main():
     setup = build_app()
     versions = {"tag": tag, **{key: entry(path, addon_version(key)) for key, path in zips.items()},
                 "app": entry(setup, app_version())}
+    if args.dmg and Path(args.dmg).is_file():
+        versions["mac"] = entry(Path(shutil.copy2(args.dmg, OUT / DMG)), app_version())
+    elif args.dmg:
+        print("No Mac app: this release goes out without it.")
     (OUT / "versions.json").write_text(json.dumps(versions, indent=1), encoding="utf-8")
     print(json.dumps(versions, indent=1))
 

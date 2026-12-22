@@ -10,6 +10,9 @@ The work happens elsewhere: sync.py (syncing), addon_install.py (the addon), ove
 
 Run from source:  python helper/gargoyle_app.py  (packaged as GargoyleApp.exe by
 helper/build.py). --tray starts it in the tray, as starting with Windows does.
+
+On a Mac (packaged as Gargoyle.app) it's the same window, but it waits in the Dock instead of
+the tray: closing the window leaves it syncing, and clicking its Dock icon opens it (mac.py).
 """
 import os
 import queue
@@ -26,6 +29,7 @@ import requests
 
 import addon_install
 import collected
+import mac
 import overview
 import self_update
 import signing
@@ -33,6 +37,7 @@ import startup
 import wow_paths
 from config import Config, folder as config_folder
 from sync import Syncer, Unlinked, safe_site
+from mac import MAC
 from version import APP_VERSION, RELEASES
 
 TICK_MS = 5000
@@ -47,6 +52,9 @@ ADDON_NAMES = {"addon": "Gargoyle", "dungeons": "Dungeons", "loot": "Loot", "fis
                "tooltips": "Damage tooltips", "collector": "Data Collector"}  # (addon_install.ADDONS' keys: "the Loot addon")
 SHOW_FILE = "show"  # left in the settings folder by a second copy of the app: "show the window"
 QUIT_FILE = "quit"  # left there by the installer before it updates or removes the app
+
+LOCK_FILE = "running"  # there, locked, while the app runs (Macs; Windows has its own way): holds its process id
+COMPUTER = "Mac" if MAC else "PC"
 
 # gargoyle.gg's colours (static/css)
 BG, PANEL, INSET = "#0f0c09", "#1a1510", "#0b0907"
@@ -64,6 +72,9 @@ BOLD = ("Segoe UI Semibold", 10)
 HEAD = ("Segoe UI Semibold", 12)
 CAPS = ("Segoe UI Semibold", 8)
 TITLE = ("Palatino Linotype", 20, "bold")
+if MAC:  # (its own fonts; a point is a pixel there, so the numbers are bigger for the same size)
+    FONT, SMALL, BOLD = ("Helvetica Neue", 13), ("Helvetica Neue", 12), ("Helvetica Neue", 13, "bold")
+    HEAD, CAPS, TITLE = ("Helvetica Neue", 16, "bold"), ("Helvetica Neue", 11, "bold"), ("Palatino", 27, "bold")
 
 SCALE = 1.0  # the screen's scaling (set in main); px() sizes things to match
 
@@ -73,8 +84,10 @@ def px(n):
 
 
 def installed_app():
-    """Is this the installed app (GargoyleApp.exe), which can update itself? (Run from the
-    source code, it only says a new one is out.)"""
+    """Is this the installed app (GargoyleApp.exe, or Gargoyle.app in Applications), which can
+    update itself? (Run from the source code, it only says a new one is out.)"""
+    if MAC:
+        return mac.bundle() is not None
     return bool(getattr(sys, "frozen", False))
 
 
@@ -89,8 +102,46 @@ def label(parent, text="", font=FONT, fg=TEXT, bg=PANEL, **kw):
     return tk.Label(parent, text=text, font=font, fg=fg, bg=bg, anchor="w", justify="left", **kw)
 
 
+class MacButton(tk.Label):
+    """A button in Gargoyle's colours. (A Mac's own tk.Button is always white, whatever colours
+    it's given, which would leave light text on it.) Used just like a tk.Button."""
+
+    def __init__(self, parent, command=None, activebackground=None, activeforeground=None, **kw):
+        super().__init__(parent, **kw)
+        self.command = command
+        self.colors = (kw["bg"], kw["fg"])
+        self.active = (activebackground, activeforeground)
+        self.pressed = False
+        self.bind("<Button-1>", lambda e: self._press(True))
+        self.bind("<ButtonRelease-1>", self._release)
+
+    def _press(self, down):
+        self.pressed = down and str(self.cget("state")) != "disabled"
+        bg, fg = self.active if self.pressed else self.colors
+        super().configure(bg=bg, fg=fg)
+
+    def _release(self, event):
+        pressed = self.pressed
+        self._press(False)
+        if pressed and 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
+            self.invoke()
+
+    def invoke(self):
+        if self.command and str(self.cget("state")) != "disabled":
+            self.command()
+
+    def configure(self, cnf=None, **kw):
+        if "command" in kw:
+            self.command = kw.pop("command")
+            if not kw and cnf is None:
+                return None
+        return super().configure(cnf, **kw)
+
+    config = configure
+
+
 def button(parent, text, command, primary=False, bg=PANEL):
-    b = tk.Button(parent, text=text, command=command, font=BOLD if primary else FONT, cursor="hand2",
+    b = (MacButton if MAC else tk.Button)(parent, text=text, command=command, font=BOLD if primary else FONT, cursor="hand2",
                   bg=GOLD if primary else RAISED, fg=BG if primary else TEXT,
                   activebackground=GOLD_LIGHT if primary else BORDER, activeforeground=BG if primary else TEXT,
                   relief="flat", bd=0, padx=px(12), pady=px(3), highlightthickness=1,
@@ -100,10 +151,10 @@ def button(parent, text, command, primary=False, bg=PANEL):
 
 def link(parent, text, command, font=BOLD, fg=TEXT, hover=GOLD):
     """Text that opens something when clicked (underlined under the mouse)."""
-    family, size = font[0], font[1]
+    family, size, *style = font
     widget = label(parent, text, font=font, fg=fg, cursor="hand2")
     widget.bind("<Button-1>", lambda e: command())
-    widget.bind("<Enter>", lambda e: widget.configure(fg=hover, font=(family, size, "underline")))
+    widget.bind("<Enter>", lambda e: widget.configure(fg=hover, font=(family, size, *style, "underline")))
     widget.bind("<Leave>", lambda e: widget.configure(fg=fg, font=font))
     return widget
 
@@ -171,7 +222,9 @@ class ScrollList(tk.Frame):
 
     def wheel(self, event):
         if self.inner.winfo_height() > self.canvas.winfo_height():
-            self.canvas.yview_scroll(int(-event.delta / 120), "units")
+            # (a notch is 120 on Windows; a Mac counts in small steps instead)
+            steps = -event.delta if MAC and abs(event.delta) < 120 else int(-event.delta / 120)
+            self.canvas.yview_scroll(steps, "units")
 
     def clear(self):
         for child in self.inner.winfo_children():
@@ -279,6 +332,7 @@ class App:
         self.next_version_check = 0
         self.pumps = 0
         self.tray = None
+        self.stays = False  # can it keep running without its window? (with a tray icon, or in a Mac's Dock)
         self.shown_key = None
         self.refreshed = 0
         self.syncer = Syncer(self.config, log=lambda text: self.events.put(("log", text)))
@@ -296,6 +350,9 @@ class App:
             self.log(f"The website address {self.config.site} isn't https, so the app won't connect to it.")
         if not self.config.get("game_folder"):
             self.find_folder()
+        if MAC and getattr(sys, "frozen", False) and not installed_app():
+            self.log("Gargoyle isn't in your Applications folder yet. Quit it, drag it there and open it from there, "
+                     "so it can update itself and open when you log in.")
         self.tell_about_release()
         self.repair_addons()
         self_update.clear()  # (the installer of the update just done, if there was one)
@@ -305,7 +362,7 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind_all("<MouseWheel>", self.wheel)
         root.report_callback_exception = self.report  # (problems go to the Activity tab, not nowhere)
-        self.start_hidden = hidden and self.tray is not None
+        self.start_hidden = hidden and self.stays
         self.refresh()
         root.after(PUMP_MS, self.pump)
         root.after(1000, self.tick)
@@ -477,9 +534,10 @@ class App:
         self.to_tray = tk.BooleanVar(value=self.config.get("close_to_tray", True) is not False)
         label(page, "Gargoyle", font=HEAD, fg=GOLD).pack(anchor="w")
         if startup.available():
-            checkbox(page, "Start Gargoyle when Windows starts (it waits quietly in the tray)", self.startup_on,
+            checkbox(page, "Open Gargoyle when you log in (it waits quietly in the Dock)" if MAC else
+                     "Start Gargoyle when Windows starts (it waits quietly in the tray)", self.startup_on,
                      self.set_startup).pack(anchor="w", pady=(px(6), 0))
-        self.tray_box = checkbox(page, "Closing the window keeps Gargoyle running in the tray", self.to_tray,
+        self.tray_box = checkbox(page, "Closing the window keeps Gargoyle running in the " + ("Dock" if MAC else "tray"), self.to_tray,
                                  lambda: self.config.set("close_to_tray", self.to_tray.get()))
         self.tray_box.pack(anchor="w", pady=(px(4), 0))
         checkbox(page, "Check GitHub for new versions of the app and addons (every few hours)", self.update_checks,
@@ -587,14 +645,14 @@ class App:
         # Account
         user = config.get("user") or "your account"
         if config.token:
-            self.cards["account"].show("ok", f"Linked as {user}", "This PC syncs with your Gargoyle account.")
+            self.cards["account"].show("ok", f"Linked as {user}", f"This {COMPUTER} syncs with your Gargoyle account.")
         elif self.linking:
             code = getattr(self, "link_code", None)
             self.cards["account"].show("waiting", f"Your code: {code}" if code else "Waiting for you…",
                                        "Paste it on the page that opened in your browser (it's copied), then click Allow."
                                        if code else "Opening your browser…")
         else:
-            self.cards["account"].show("waiting", "Not linked", "Link this PC to your Gargoyle account to sync.",
+            self.cards["account"].show("waiting", "Not linked", f"Link this {COMPUTER} to your Gargoyle account to sync.",
                                        ("Link account", self.toggle_link), primary=True)
         self.account_text.configure(text=f"Linked as {user}" if config.token else "Not linked")
         self.account_button.configure(text="Unlink" if config.token else "Link account")
@@ -880,6 +938,12 @@ class App:
     # ---- The tray ----
 
     def start_tray(self):
+        if MAC:  # (no tray: the Dock icon opens the window again, and Cmd+Q quits)
+            self.stays = True
+            self.root.createcommand("::tk::mac::ReopenApplication", self.open)
+            self.root.createcommand("::tk::mac::Quit", self.quit)
+            self.root.bind_all("<Command-w>", lambda e: self.close())
+            return
         try:
             import pystray
             from PIL import Image
@@ -895,9 +959,14 @@ class App:
         )
         self.tray = pystray.Icon("Gargoyle", Image.open(asset("gargoyle-64.png")), "Gargoyle", menu)
         self.tray.run_detached()
+        self.stays = True
 
     def notify(self, text):
-        """A Windows notification from the tray icon, when the window isn't open."""
+        """A notification (on Windows from the tray icon), when the window isn't open."""
+        if MAC:
+            if self.root.state() == "withdrawn":
+                mac.notify(text)
+            return
         if self.tray and self.root.state() == "withdrawn":
             try:
                 self.tray.notify(text, "Gargoyle")
@@ -912,11 +981,14 @@ class App:
         self.root.focus_force()
 
     def close(self):
-        if self.tray and self.to_tray.get():
+        if self.stays and self.to_tray.get():
             self.root.withdraw()
             if not self.config.get("told_tray"):
                 self.config.set("told_tray", True)
-                self.tray.notify("Gargoyle keeps syncing in the tray. Right-click its icon to sync now or quit.", "Gargoyle")
+                if MAC:
+                    mac.notify("Gargoyle keeps syncing. Click its Dock icon to open it again, or right-click it to quit.")
+                else:
+                    self.tray.notify("Gargoyle keeps syncing in the tray. Right-click its icon to sync now or quit.", "Gargoyle")
         else:
             self.quit()
 
@@ -933,7 +1005,7 @@ class App:
         try:
             startup.set_enabled(self.startup_on.get())
         except OSError as exc:
-            self.log(f"Couldn't change starting with Windows ({exc.__class__.__name__}).")
+            self.log(f"Couldn't change {'opening when you log in' if MAC else 'starting with Windows'} ({exc.__class__.__name__}).")
         self.startup_on.set(startup.enabled())
 
     def set_update_checks(self):
@@ -984,7 +1056,8 @@ class App:
             self.updating = f"Installing Gargoyle {app['version']}… It closes and opens again by itself."
             put(("log", f"Installing Gargoyle {app['version']}. The app closes and opens again by itself."))
             self.update_started = time.time()
-            self_update.run(path, launch)
+            if self_update.run(path, launch):
+                put(("quit",))
         except requests.RequestException:
             self.updating, self.update_busy = "Couldn't reach GitHub for the update. Try again in a moment.", False
         except (addon_install.InstallError, signing.SignatureError, OSError, ValueError) as exc:
@@ -1011,7 +1084,7 @@ class App:
 
     def toggle_link(self):
         if self.config.token:
-            if messagebox.askyesno("Gargoyle", "Unlink this PC from your Gargoyle account?"):
+            if messagebox.askyesno("Gargoyle", f"Unlink this {COMPUTER} from your Gargoyle account?"):
                 threading.Thread(target=self._unlink, daemon=True).start()
         elif not self.linking:
             self.linking = True
@@ -1310,7 +1383,7 @@ class App:
             put(("log", f"The helper code didn't work: {exc}."))
         except Unlinked:
             self.config.token = None
-            put(("log", "This PC was unlinked from your account. Link it again, then type your helper code."))
+            put(("log", f"This {COMPUTER} was unlinked from your account. Link it again, then type your helper code."))
         except requests.RequestException:
             put(("log", "Couldn't reach gargoyle.gg to check the helper code. Try again in a moment."))
         finally:
@@ -1333,7 +1406,7 @@ class App:
             put(("log", f"Couldn't send the collected data: {exc}."))
         except Unlinked:
             self.config.token = None
-            put(("log", "This PC was unlinked from your account. Link it again to send the collected data."))
+            put(("log", f"This {COMPUTER} was unlinked from your account. Link it again to send the collected data."))
         except requests.HTTPError as exc:
             status = exc.response.status_code if exc.response is not None else None
             put(("log", "Sent as much as the website takes for now: send the rest in an hour." if status == 429 else
@@ -1407,7 +1480,7 @@ class App:
                 self.collector_counts = self.syncer.collected_waiting()
         except Unlinked:
             self.config.token = None
-            self.events.put(("log", "This PC was unlinked from your account. Link it again to keep syncing."))
+            self.events.put(("log", f"This {COMPUTER} was unlinked from your account. Link it again to keep syncing."))
         except requests.RequestException as exc:
             self.problem = "Couldn't reach gargoyle.gg"
             self.syncer.backoff(exc)
@@ -1437,20 +1510,40 @@ def take_file(name):
     return True
 
 
-def already_running(wait=ANSWER_WAIT):
-    """Is the app running already (for this Windows user)? If so it's asked to show itself.
-
-    A copy that doesn't answer (it takes the note within a second or so) is stuck: running
-    but with no window or tray icon, which would leave the app impossible to open until it
-    was reinstalled (the installer closes it). That copy is closed and this one starts."""
+def only_copy():
+    """Marks this as the running copy (until it ends, however it ends). False if there's one already."""
     global _mutex
     if sys.platform != "win32":
-        return False
+        import fcntl
+        try:
+            config_folder().mkdir(parents=True, exist_ok=True)
+            mark = open(config_folder() / LOCK_FILE, "a+")
+        except OSError:
+            return True
+        try:
+            fcntl.flock(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            mark.close()
+            return False
+        mark.truncate(0)
+        mark.write(str(os.getpid()))
+        mark.flush()
+        _mutex = mark
+        return True
     import ctypes
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.restype = ctypes.c_void_p
     _mutex = kernel.CreateMutexW(None, False, "Local\\GargoyleApp")
-    if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+    return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
+def already_running(wait=ANSWER_WAIT):
+    """Is the app running already (for this user)? If so it's asked to show itself.
+
+    A copy that doesn't answer (it takes the note within a second or so) is stuck: running
+    but with no window or tray icon, which would leave the app impossible to open until it
+    was reinstalled (the installer closes it). That copy is closed and this one starts."""
+    if only_copy():
         take_file(QUIT_FILE)  # (left over from an installer: not meant for this start)
         return False
     try:
@@ -1465,6 +1558,8 @@ def already_running(wait=ANSWER_WAIT):
         time.sleep(0.1)
     if not end_stuck_copy():
         return True
+    if sys.platform != "win32":
+        only_copy()  # (the mark was the stuck copy's until now)
     take_file(SHOW_FILE)
     take_file(QUIT_FILE)
     return False
@@ -1474,6 +1569,14 @@ def end_stuck_copy():
     """Closes other running copies of the packaged app (not this one). Returns whether it could."""
     if not getattr(sys, "frozen", False):  # (from source the program is Python itself: leave it be)
         return False
+    if sys.platform != "win32":
+        import signal
+        try:
+            os.kill(int((config_folder() / LOCK_FILE).read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            return False
+        time.sleep(0.5)
+        return True
     exe = Path(sys.executable).name
     try:
         subprocess.run(["taskkill", "/F", "/IM", exe, "/FI", f"PID ne {os.getpid()}"],
@@ -1523,6 +1626,10 @@ def main():
         app = App(root, hidden="--tray" in sys.argv[1:])
         if not app.start_hidden:
             root.deiconify()
+        if "--check" in sys.argv[1:]:  # (helper/build.py: does the packaged app open?)
+            root.update()
+            print("Gargoyle opens", flush=True)
+            return
         root.mainloop()
     finally:
         # The tray icon runs on a thread of its own that would keep the app running, unseen,
