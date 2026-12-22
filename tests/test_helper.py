@@ -35,6 +35,11 @@ def windows_kind_of_app(monkeypatch):
     monkeypatch.setattr(addon_install, "APP", ("app", ".exe"))
     if mac.MAC:
         from cryptography.fernet import Fernet
+        try:  # (first: it takes its own copy of MAC, which has to be the real one for the Mac's tests)
+            import gargoyle_app
+            monkeypatch.setattr(gargoyle_app, "MAC", False)
+        except ImportError:  # (no tkinter)
+            pass
         monkeypatch.setattr(mac, "MAC", False)
         monkeypatch.setattr(mac, "_key", Fernet.generate_key().decode())
 

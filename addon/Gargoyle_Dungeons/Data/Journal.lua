@@ -415,11 +415,11 @@ ns.JOURNAL = {
   },
   { name = "Alcaz Prison", kind = "dungeon", size = 5, min = 48, max = 53, zone = "Dustwallow Marsh", new = true, bossCount = 5, when = "Out now", expected = true, pin = { map = 1414, x = 75.58, y = 62.41 },
     bosses = {
-      { name = "Overseer Wrex", loot = { { 276732 }, { 276733 }, { 276734 } }, abilities = {} },
-      { name = "Tidemistress Ca'zass", loot = { { 276735 }, { 276736 }, { 276737 } }, abilities = {} },
-      { name = "The Questioner", loot = { { 276741 }, { 276742 }, { 276743 } }, abilities = {} },
-      { name = "Katerina the Cleaner", loot = { { 276738 }, { 276739 }, { 276740 } }, abilities = {} },
-      { name = "Blazeroar", loot = { { 276744 }, { 276745 }, { 276746 } }, abilities = {} },
+      { name = "Overseer Wrex", loot = { { 276732, 33.54 }, { 276734, 32.4 }, { 276733, 30.13 } }, abilities = { { 9128, "Battle Shout" }, { 16856, "Mortal Strike" } } },
+      { name = "Tidemistress Ca'zass", loot = { { 276737, 32.93 }, { 276735, 30.42 }, { 276736, 29.59 } }, abilities = { { 1271375, "Blizzard" }, { 1271394, "Blizzard" }, { 15532, "Frost Nova" }, { 8398, "Frostbolt Volley" } } },
+      { name = "The Questioner", loot = { { 276743, 35.01 }, { 276741, 31.4 }, { 276742, 29.95 } }, abilities = { { 17620, "Drain Life" }, { 12054, "Rend" } } },
+      { name = "Katerina the Cleaner", loot = { { 276738, 34.3 }, { 276740, 32.95 }, { 276739, 32.02 } }, abilities = { { 1271761, "Grievous Garrote" }, { 3583, "Deadly Poison" } } },
+      { name = "Blazeroar", loot = { { 276744, 33.3 }, { 276745, 32.33 }, { 276746, 31.04 } }, abilities = { { 1271593, "Fear" }, { 1275847, "Reveal Form" }, { 1271604, "Searing Scales" }, { 15716, "Enrage" }, { 12466, "Fireball" }, { 9573, "Flame Breath" }, { 18399, "Flamestrike" }, { 3391, "Thrash" } } },
     },
     other = { { 287025 }, { 287017 }, { 287018 }, { 287019 }, { 287020 }, { 287021 }, { 287022 }, { 287023 }, { 287024 }, { 287026 } },
     quests = {

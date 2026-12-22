@@ -45,9 +45,11 @@ jobs:
         run: |
           python -m pytest -q tests
       - name: Build
+        if: ${{ !cancelled() }}  # (also after a failed test, to know about both)
         run: |
           python helper/build.py --mac
       - name: Keep the build for a few days, to try it
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: mac-test-build
