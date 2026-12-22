@@ -1,8 +1,8 @@
 {
  "file": "GargoyleSetup.exe",
  "kind": "app",
- "sha256": "f4813670d2f62fd9c5f0a0eb2a78b596c9cd3a991499c87962d396249bf211b0",
- "size": 19662731,
- "tag": "v1.11.0-addon1.2.0-tips1.0.12-col1.1.0-dun1.3.11-loot1.2.5-fish1.0.0-cncl1.0.0",
+ "sha256": "cda2c4816b86ad278de8671085136654ddd35619836b52531a61fe5c5f3b1b9e",
+ "size": 19660481,
+ "tag": "v1.11.0-addon1.2.0-tips1.0.12-col1.1.0-dun1.3.12-loot1.2.6-fish1.0.0-cncl1.0.0",
  "version": "1.11.0"
 }
