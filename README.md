@@ -6,7 +6,8 @@ site for WoW Forever. Free, like everything on Gargoyle.
 - **The addon** (`addon/Gargoyle`, the core) shows your guild's upcoming raids in game (and
   marks them on the game's calendar), who's signed up, and lets you sign up (Coming / Tentative /
   Can't come) without leaving WoW. Guild officers can make new raids in game. It can also keep
-  the characters you pick up to date on your Gargoyle account, and follow a talent build from
+  the characters you pick up to date on your Gargoyle account (or make a text of one to paste
+  there, without the app: `/gargoyle copy`), and follow a talent build from
   your account: the game's talent window marks the talents it still wants (talent plans).
   You still pick every talent yourself. Item tooltips anywhere in the game say when an item is
   an upgrade for your character (the website's gear planner works those out) and when it's on

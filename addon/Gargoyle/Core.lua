@@ -8,7 +8,8 @@
 -- Gargoyle table below, and register their tabs in the window like the core's own modules.
 --
 -- Addons can't go online, so website data comes through the Gargoyle app on the
--- player's PC. The app writes a small data addon, Gargoyle_Sync, which the game loads at
+-- player's PC (a character can also go to the website without it, as a text you copy:
+-- Modules/Copy.lua). The app writes a small data addon, Gargoyle_Sync, which the game loads at
 -- login or reload (the GargoyleSync table read below). It also reads what this addon
 -- saves (GargoyleDB, which the game writes on reload or logout). The window's Reload UI
 -- button is the game's /reload.
@@ -675,6 +676,8 @@ SlashCmdList.GARGOYLE = function(message)
   local command = strtrim(message or ""):lower()
   if command == "options" or command == "config" then
     ns.OpenOptions()
+  elseif command == "copy" then
+    ns.Copy.Show()
   elseif command == "debug" then
     ns.Debug()
   elseif command == "pet" or command:sub(1, 4) == "pet " then
@@ -685,6 +688,7 @@ SlashCmdList.GARGOYLE = function(message)
     ns.Camera.Command(command:match("^camera%s*(.*)$"))
   elseif command == "help" then
     ns.say("/gargoyle opens the window. /co talks to your coalition. /gargoyle options turns features on or off. /gargoyle minimap shows or hides the minimap button. "
+      .. "/gargoyle copy makes a text of your character to paste on the website. "
       .. "/gargoyle camera moves the camera sideways or up (side, up, reset). "
       .. "/gargoyle pet measures your pet's damage (start, then again to stop).")
   else

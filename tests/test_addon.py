@@ -1,7 +1,10 @@
 """The Gargoyle addons (addon/Gargoyle, the core, and its module addons), run in Lua 5.1 (lupa, like the game's Lua) against a
 small stand-in for the game's addon API. The stand-in only knows the widget methods listed
 below, so a typo or a method we forgot fails here."""
+import base64
+import json
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -30,7 +33,7 @@ local NOOP = { "ClearAllPoints", "SetAllPoints", "SetFrameStrata",
   "SetAutoFocus", "SetMaxLetters", "SetTextColor", "SetToplevel", "SetTitle",
   "SetPortraitToAsset", "SetTexture", "SetTexCoord", "SetBlendMode", "SetVertexColor", "SetFrameLevel",
   "RegisterForClicks", "SetMaxLines", "AddMaskTexture", "SetLooping", "SetFromAlpha", "SetToAlpha", "SetDuration",
-  "SetSmoothing", "Raise", "SetAtlas" }
+  "SetSmoothing", "Raise", "SetAtlas", "SetMultiLine", "SetFontObject" }
 for _, name in ipairs(NOOP) do methods[name] = function() end end
 function methods:SetPoint(...) self.point = { ... } end
 function methods:SetAllPoints(target) self.over = target end
@@ -215,6 +218,7 @@ function methods:IsEnabled() return self.enabled end
 function methods:HasFocus() return self.focus == true end
 function methods:SetFocus() self.focus = true end
 function methods:ClearFocus() self.focus = false end
+function methods:HighlightText() self.highlighted = self.text end
 function methods:GetParent() return self.parent end
 function methods:Click()
   if self.enabled and self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end
@@ -1174,7 +1178,7 @@ def test_status_from_the_website_and_stopping():
     assert "|A:classicon-mage:16:16|a |cff3fc7ebAltie|r   |cffb0b0b0Level 12 Mage|r" in text
     assert "|cffe05050not added: your account has as many characters" in text
     game.click("Stop keeping it up to date")
-    assert sorted(picked(game)) == ["Player-1-0000BEEF"] and "Not on your Gargoyle account." in game.texts()
+    assert sorted(picked(game)) == ["Player-1-0000BEEF"] and "On your Gargoyle account, but not kept up to date." in game.texts()
 
 
 def test_raid_signups_default_to_the_imported_character_you_play():
@@ -3765,3 +3769,96 @@ def test_pet_sessions_start_out_of_combat_and_without_a_pet_say_so():
     game.fake.combat = False
     game.slash("pet")
     assert "no pet out" in game.printed() and game.db.petlog[1].started.pet == "<none>"
+
+
+# ---- Copy for the website (addon/Gargoyle/Modules/Copy.lua) ----
+
+def copied(game):
+    """The text in the copy window, and the character in it (as the website reads it: game_import.read_paste)."""
+    window = game.lua.globals().GargoyleCopyWindow
+    assert window.IsShown(window) and window.box.focus and window.box.highlighted == window.box.text
+    prefix, data, check = window.box.text.split(":")
+    data = base64.b64decode(data, validate=True)
+    assert prefix == "GARGOYLE1" and int(check, 16) == zlib.adler32(data) and len(check) == 8
+    return window.box.text, json.loads(data)
+
+
+def test_copying_a_character_as_text():
+    game = Game()  # (no app: nothing synced)
+    game.lua.execute("""
+      fake.player, fake.surname = "Zo\\195\\171", 'Quote"\\\\Slash'
+      fake.char.equipmentSets = { [0] = { name = "Raid", items = { [1] = 240056, [2] = 0, [16] = 234571 } } }
+    """)
+    game.slash()
+    game.click("Characters")
+    assert "Not kept up to date by the Gargoyle app." in game.texts()
+    game.click("Copy for the website")
+    text, character = copied(game)
+    assert character == {
+        "key": "Player-1-00ABCDEF", "picked": NOW, "at": NOW, "name": 'Zo\u00eb Quote"\\Slash', "class": "MAGE", "race": "Human",
+        "race_name": "Human", "faction": "Alliance", "level": 60, "talent_group": 1,
+        "talents": [{"tab": 1, "rank": 2, "name": "Arcane Subtlety", "spell": 11210},
+                    {"tab": 3, "rank": 5, "name": "Improved Frostbolt", "spell": 11070}],
+        "gear": [{"slot": 1, "item": 240056}, {"slot": 9, "item": 240052, "enchant": 8734}, {"slot": 16, "item": 234571, "enchant": 723}],
+        "skills": [{"name": "Tailoring", "rank": 300}, {"name": "Enchanting", "rank": 280}],
+        "game_sets_read": True, "game_sets": [{"name": "Raid", "items": [{"slot": 1, "item": 240056}, {"slot": 16, "item": 234571}]}]}
+    assert picked(game) == {}  # only read for the text: still not picked, nothing saved
+    # Typing or cutting in the box puts the text back; Escape closes it and lets go of the keyboard.
+    window = game.lua.globals().GargoyleCopyWindow
+    window.box.SetText(window.box, "")
+    window.box.scripts.OnTextChanged(window.box, True)
+    assert window.box.text == text and window.box.highlighted == text
+    window.box.scripts.OnEscapePressed(window.box)
+    assert not window.IsShown(window)
+    window.scripts.OnHide(window)  # (the game calls it as it hides)
+    assert not window.box.focus and window.box.text == ""
+    # /gargoyle copy does the same, with the character as it is now, even with the feature turned off.
+    game.ns.SetEnabled("characters", False)
+    game.fake.char.level = 61
+    game.slash("copy")
+    assert copied(game)[1]["level"] == 61
+
+
+def test_copying_says_what_is_missing_and_waits_for_the_end_of_combat():
+    game = Game(sync_lua(API, {}))
+    game.fake.combat = True
+    game.slash("copy")
+    assert game.lua.globals().GargoyleCopyWindow is None and "after the fight" in game.printed()
+    game.fake.combat = False
+    game.lua.execute("fake.char.skills = { { 'Professions', true, false, 0 } }; fake.char.gear[9] = nil")
+    game.slash("copy")
+    _, character = copied(game)
+    assert "skills" not in character and len(character["gear"]) == 2
+    assert "The game didn't show some of your gear, your professions" in game.texts()
+    # A new character: no talents yet is an empty list, not a part that couldn't be read.
+    game = Game(sync_lua(API, {}))
+    game.lua.execute("fake.char.level = 5; fake.char.talents = { { { 'Arcane Focus', 1, 2, 0, 5, 11222 } } }")
+    game.slash("copy")
+    assert copied(game)[1]["talents"] == [] and "didn't show" not in game.texts()
+    # A game that won't say who you are.
+    game = Game(sync_lua(API, {}))
+    game.lua.execute("UnitGUID = nil; UnitName = function() end")
+    game.slash("copy")
+    assert game.lua.globals().GargoyleCopyWindow is None and "didn't say who you're playing" in game.printed()
+
+
+def test_copying_with_dual_spec():
+    game = Game(sync_lua(API, {}))
+    game.fake.dualSpec()
+    game.slash("copy")
+    _, character = copied(game)
+    (other,) = character["groups"]
+    assert character["talent_group"] == 1 and (other["group"], other["at"]) == (2, NOW) and "gear" not in other
+    assert [t["name"] for t in character["talents"]] == ["Arcane Subtlety", "Improved Frostbolt"]
+    assert [t["name"] for t in other["talents"]] == ["Improved Fireball"]
+    # A game that only shows the active set: the text says so.
+    game.fake.ignoresGroup = True
+    game.slash("copy")
+    assert "groups" not in copied(game)[1] and "For your other one, switch to it and copy again." in game.texts()
+
+
+def test_a_pasted_character_shows_as_on_your_account():
+    game = Game(sync_lua({**API, "characters": [{**API["characters"][0], "game": "Player-1-00ABCDEF", "read": NOW - 60}]}, {}))
+    game.slash()
+    game.click("Characters")
+    assert "On your Gargoyle account, but not kept up to date." in game.texts()

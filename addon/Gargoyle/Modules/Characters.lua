@@ -4,7 +4,9 @@
 -- race, talents, equipped gear with enchants, and professions. That goes into
 -- GargoyleDB.characters, which the game writes on reload or logout; the Gargoyle app
 -- sends it to the website, which makes a Gargoyle character from it the first time and
--- updates that one after (game_import.py). Characters that aren't picked are never read.
+-- updates that one after (game_import.py). Characters that aren't picked are only read when
+-- you ask for it: "Copy for the website" (Copy.lua) reads the one you're playing, once, into a
+-- text to paste on the website, for players without the app.
 --
 -- Only the game's ordinary addon functions are used, the ones the character sheet, the
 -- talent window and the skills page show. Kept light: nothing at all is watched unless the
@@ -223,8 +225,8 @@ end
 -- { gear = true }). Each part is read on its own: one that fails is left out (and kept as it
 -- was) without stopping the rest. Also: whether an item's details weren't loaded yet, which
 -- set of talents is active (1 or 2), and the other set's talents when the game shows them.
--- The game's equipment sets (part "sets") only for an app that passes them on.
-function Characters.Read(parts)
+-- The game's equipment sets (part "sets") only for an app that passes them on, or `withSets`.
+function Characters.Read(parts, withSets)
   local raceName, raceFile = UnitRace("player")
   local _, classFile = UnitClass("player")
   local level = UnitLevel("player") or 0
@@ -251,7 +253,7 @@ function Characters.Read(parts)
     local ok, skills = pcall(readSkills)
     character.skills = ok and skills or nil
   end
-  if (not parts or parts.sets) and ns.sync and ns.sync.sendsGearsets then
+  if (not parts or parts.sets) and (withSets or (ns.sync and ns.sync.sendsGearsets)) then
     local ok, sets = pcall(readSets)
     if ok and sets then character.game_sets, character.game_sets_read = sets, true end
   end
@@ -341,6 +343,24 @@ function Characters.Save(parts)
       if not switch then Characters.Save({ gear = true }) end -- (a switch of talents reads everything after)
     end)
   end
+end
+
+-- The character you're playing, read now, in the shape the website takes (game_import.read), for
+-- Copy.lua. Picked or not, and nothing is saved. Dual spec: with the other set of talents too, as
+-- far as it's known (what the game shows, or its last read while the character is picked). Also:
+-- whether an item's details weren't loaded yet. Nil if the game doesn't say who you are.
+function Characters.Snapshot()
+  local key = ns.PlayerKey()
+  local character, missing, group, other = Characters.Read(nil, true)
+  if not (key and character.name and character.class) then return end
+  character.key, character.picked, character.talent_group = key, character.at, group
+  if ns.TalentGroups() == 2 then
+    local entry = Characters.Entry(key)
+    local set = entry and savedGroups(entry)[3 - group]
+    if other then set = { talents = other, gear = set and set.gear, at = character.at } end
+    if set then character.groups = { { group = 3 - group, at = set.at, talents = set.talents, gear = set.gear } } end
+  end
+  return character, missing
 end
 
 function Characters.Pick(on)
@@ -534,6 +554,10 @@ function Characters:Refresh()
     ui.status:SetText("The game didn't say who you're playing. Try again after a reload.")
   elseif entry then
     ui.status:SetText(Characters.Status(key, entry))
+  elseif Characters.OnWebsite(key) then -- (pasted there, or no longer picked)
+    ui.status:SetText("On your Gargoyle account, but not kept up to date.")
+  elseif not ns.sync.loaded then -- (no app: the addon can't know what's on the account)
+    ui.status:SetText("Not kept up to date by the Gargoyle app.")
   else
     ui.status:SetText("Not on your Gargoyle account.")
   end
@@ -581,6 +605,13 @@ function Characters:CreatePanel(panel)
     end
     Characters:Refresh()
   end)
+  ui.copy = CreateFrame("Button", nil, card, "UIPanelButtonTemplate")
+  ui.copy:SetSize(230, 24)
+  ui.copy:SetPoint("TOPRIGHT", ui.pick, "BOTTOMRIGHT", 0, -6)
+  ui.copy:SetText("Copy for the website")
+  ui.copy:SetScript("OnClick", function() ns.Copy.Show() end)
+  ns.Tooltip(ui.copy, "Copy for the website", "Makes a text of this character to copy and paste on the Gargoyle "
+    .. "website. No app needed.")
   local function text(font, anchor, gap)
     local fs = card:CreateFontString(nil, "ARTWORK", font)
     fs:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -gap)
@@ -600,7 +631,8 @@ function Characters:CreatePanel(panel)
   about:SetJustifyH("LEFT")
   about:SetText("While it's kept up to date, this character's level, race, talents, gear, enchants and professions are "
     .. "read as you play. The Gargoyle app sends them to your account when you reload or log out, and it updates the "
-    .. "same character there each time. Stopping leaves it on your account as it last was.")
+    .. "same character there each time. Stopping leaves it on your account as it last was. Without the app: "
+    .. "Copy for the website, and paste it there.")
 
   -- Below: every character picked on this game account.
   local list = CreateFrame("Frame", nil, panel, "InsetFrameTemplate")

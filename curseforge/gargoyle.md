@@ -9,7 +9,8 @@ planner, dungeon journal, loot lists and guild tools.
   buttons, without leaving the game. Officers can make new raids in game. Days with raids get a small mark on
   the game's own calendar, and you can get a reminder a day before a raid you haven't signed up for.
 - **Your characters, kept up to date.** Pick the characters you want on your Gargoyle account: their level,
-  gear, talents, enchants and professions follow as you play, ready for the gear planner.
+  gear, talents, enchants and professions follow as you play, ready for the gear planner. Without the app,
+  `/gargoyle copy` makes a text of your character to paste on the website.
 - **Talent plans.** Follow a talent build from your account: the game's talent window marks the talents it
   still wants. You still pick every talent yourself.
 - **Upgrades and your wishlist on item tooltips.** Item tooltips anywhere say when an item is an upgrade for
